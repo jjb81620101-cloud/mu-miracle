@@ -275,20 +275,27 @@ body,
 
 .mu-nav-btn {
   flex: 1;
+  min-width: 0;
   background: linear-gradient(180deg, #1e263c, #111626);
   border: 1px solid rgba(212, 175, 55, 0.42);
   border-radius: 7px;
   color: #e2e8f0;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
-  padding: 5px 2px;
+  padding: 5px 1px;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 1px;
   position: relative;
   white-space: nowrap;
+}
+
+.mu-nav-btn.chaos {
+  background: linear-gradient(180deg, #581c87, #3b0764);
+  border-color: rgba(250, 204, 21, 0.72);
+  color: #fef08a;
 }
 
 .mu-nav-btn:active {
@@ -574,6 +581,10 @@ body,
   flex-direction: column;
   gap: 10px;
   touch-action: pan-y;
+}
+
+.mu-modal-body > * {
+  flex-shrink: 0;
 }
 
 .mu-section {
@@ -889,4 +900,197 @@ body,
 .mu-class-card.active {
   border-color: #facc15;
   background: rgba(48, 35, 16, 0.65);
+}
+
+/* ==================== PHASE 2: CHAOS GOBLIN, WINGS, PETS & SKILL BOOKS ==================== */
+.mu-slot-box.skillbook {
+  border-color: #06b6d4;
+  background: rgba(8, 47, 73, 0.75);
+}
+
+.mu-slot-box.pet {
+  border-color: #f59e0b;
+  background: rgba(66, 32, 6, 0.72);
+}
+
+.mu-slot-box.material {
+  border-color: #38bdf8;
+  background: rgba(12, 34, 56, 0.75);
+}
+
+.mu-chaos-chamber {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: radial-gradient(circle at 22% 50%, rgba(168, 85, 247, 0.28), rgba(15, 23, 42, 0.94));
+  border: 1.5px solid rgba(250, 204, 21, 0.55);
+  overflow: hidden;
+}
+
+.mu-chaos-chamber.forging {
+  border-color: #facc15;
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.45), inset 0 0 18px rgba(168, 85, 247, 0.45);
+}
+
+.mu-chaos-chamber.success {
+  border-color: #4ade80;
+  box-shadow: 0 0 22px rgba(74, 222, 128, 0.5);
+}
+
+.mu-chaos-chamber.fail {
+  border-color: #f87171;
+  box-shadow: 0 0 20px rgba(248, 113, 113, 0.45);
+}
+
+.mu-chaos-vortex {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mu-chaos-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2.5px dashed #facc15;
+  animation: chaosSpin 7s linear infinite;
+}
+
+.mu-chaos-ring.inner {
+  inset: 7px;
+  border: 2px solid #c084fc;
+  border-top-color: transparent;
+  animation: chaosSpinReverse 3.2s linear infinite;
+}
+
+.mu-chaos-chamber.forging .mu-chaos-ring {
+  animation-duration: 0.7s;
+  border-color: #fef08a;
+}
+
+.mu-chaos-chamber.forging .mu-chaos-ring.inner {
+  animation-duration: 0.45s;
+  border-color: #38bdf8;
+  border-top-color: transparent;
+}
+
+.mu-chaos-core {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 0%, #facc15 45%, #a855f7 100%);
+  box-shadow: 0 0 14px #facc15;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+@keyframes chaosSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes chaosSpinReverse {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+.mu-chaos-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+.mu-chaos-tab {
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 7px;
+  color: #cbd5e1;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 6px 2px;
+  cursor: pointer;
+  text-align: center;
+}
+
+.mu-chaos-tab.active {
+  background: linear-gradient(180deg, #92400e, #581c87);
+  border-color: #facc15;
+  color: #fef08a;
+}
+
+.mu-wing-chain-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: rgba(10, 14, 26, 0.8);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  font-size: 10px;
+  color: #bae6fd;
+  font-weight: 700;
+}
+
+.mu-recipe-card {
+  background: rgba(11, 16, 30, 0.92);
+  border: 1px solid rgba(212, 175, 55, 0.35);
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mu-mat-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.mu-mat-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.85);
+}
+
+.mu-mat-pill.met {
+  border-color: rgba(74, 222, 128, 0.6);
+  color: #86efac;
+}
+
+.mu-mat-pill.miss {
+  border-color: rgba(248, 113, 113, 0.65);
+  color: #fca5a5;
+}
+
+.mu-master-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.mu-master-card {
+  background: rgba(12, 17, 30, 0.9);
+  border: 1px solid rgba(168, 85, 247, 0.45);
+  border-radius: 8px;
+  padding: 7px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+  font-size: 11px;
 }

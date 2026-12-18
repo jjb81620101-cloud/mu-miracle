@@ -116,7 +116,7 @@ export const MAPS: Record<MapId, MapDef> = {
     npcs: [
       { id: 'npc_hans', name: '鐵匠漢斯', title: '裝備修理 / 商店', role: 'blacksmith', x: 890, y: 860, color: '#f97316' },
       { id: 'npc_liam', name: '酒館利亞', title: '藥水 / 寶石商', role: 'shop', x: 1070, y: 865, color: '#38bdf8' },
-      { id: 'npc_goblin', name: '瑪雅哥布林', title: '+10~15 強化爐', role: 'goblin_preview', x: 980, y: 805, color: '#facc15' },
+      { id: 'npc_goblin', name: '瑪雅哥布林', title: '瑪雅合成爐 (翅膀/寵物/+15)', role: 'chaos_goblin', x: 980, y: 805, color: '#facc15' },
     ],
     spots: LORENCIA_SPOTS,
     obstacles: generateProps(

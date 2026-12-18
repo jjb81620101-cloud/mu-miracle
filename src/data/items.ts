@@ -483,13 +483,164 @@ reg({
   description: '抗毒防禦戒指，可裝備於左右戒欄並帶有防具池卓越詞條。',
 });
 
-// Wings (1st~3rd gen — unlocks Icarus! Full Chaos Machine synthesis arrives in Phase 2)
+// ============================================================================
+// 6.5. Chaos Weapons (瑪雅武器 — Entry point of the 1st–3rd Gen Wing Chain!)
+// ============================================================================
+reg({
+  id: 'wpn_chaos_axe',
+  name: '瑪雅龍斧',
+  category: 'weapon',
+  slot: 'mainHand',
+  tier: 4,
+  isChaosWeapon: true,
+  classes: ['dk', 'mg'],
+  baseAtkMin: 68,
+  baseAtkMax: 102,
+  baseSpeed: 36,
+  weaponSkillId: 'wpn_cyclone',
+  req: { level: 1, classes: ['dk', 'mg'] },
+  buyPrice: 48000,
+  maxDurability: 95,
+  color: '#d97706',
+  accentColor: '#fde047',
+  iconType: 'sword',
+  description: '瑪雅合成爐鍛造的黃金龍斧，亦可作為「一代翅膀」合成的核心基底材料。',
+});
+
+reg({
+  id: 'wpn_chaos_staff',
+  name: '瑪雅雷杖',
+  category: 'weapon',
+  slot: 'mainHand',
+  tier: 4,
+  isChaosWeapon: true,
+  classes: ['dw', 'mg'],
+  baseAtkMin: 46,
+  baseAtkMax: 72,
+  baseMagicPct: 86,
+  baseSpeed: 34,
+  req: { level: 1, classes: ['dw', 'mg'] },
+  buyPrice: 48000,
+  maxDurability: 95,
+  color: '#0284c7',
+  accentColor: '#fef08a',
+  iconType: 'staff',
+  description: '蘊含瑪雅雷電之力的秘法杖，亦可作為「一代翅膀」合成的核心基底材料。',
+});
+
+reg({
+  id: 'wpn_chaos_bow',
+  name: '瑪雅神弓',
+  category: 'weapon',
+  slot: 'mainHand',
+  tier: 4,
+  isChaosWeapon: true,
+  classes: ['fe'],
+  baseAtkMin: 64,
+  baseAtkMax: 96,
+  baseSpeed: 40,
+  weaponSkillId: 'wpn_triple_shot',
+  req: { level: 1, classes: ['fe'] },
+  buyPrice: 48000,
+  maxDurability: 95,
+  color: '#059669',
+  accentColor: '#fde047',
+  iconType: 'bow',
+  description: '瑪雅古樹與星金鍛造的神弓，亦可作為「一代翅膀」合成的核心基底材料。',
+});
+
+reg({
+  id: 'wpn_chaos_scepter',
+  name: '瑪雅聖杖',
+  category: 'weapon',
+  slot: 'mainHand',
+  tier: 4,
+  isChaosWeapon: true,
+  classes: ['dl'],
+  baseAtkMin: 66,
+  baseAtkMax: 98,
+  baseSpeed: 36,
+  weaponSkillId: 'wpn_force_wave',
+  req: { level: 1, classes: ['dl'] },
+  buyPrice: 48000,
+  maxDurability: 95,
+  color: '#ca8a04',
+  accentColor: '#ffffff',
+  iconType: 'scepter',
+  description: '聖導師專屬瑪雅權杖，亦可作為「一代翅膀」合成的核心基底材料。',
+});
+
+// ============================================================================
+// 7. Synthesis Materials & Event Tickets
+// ============================================================================
+reg({
+  id: 'mat_loch_feather',
+  name: '洛克之羽',
+  category: 'material',
+  tier: 4,
+  req: { level: 1 },
+  buyPrice: 60000,
+  maxDurability: 1,
+  color: '#38bdf8',
+  accentColor: '#e0f2fe',
+  iconType: 'feather',
+  description: '散發天藍色神聖光輝的珍稀羽翎，瑪雅合成爐鍛造「二代翅膀」的關鍵觸媒。',
+});
+
+reg({
+  id: 'mat_condor_feather',
+  name: '神鷹之羽',
+  category: 'material',
+  tier: 6,
+  req: { level: 1 },
+  buyPrice: 150000,
+  maxDurability: 1,
+  color: '#f59e0b',
+  accentColor: '#fef08a',
+  iconType: 'feather_gold',
+  description: '燃燒金焰的傳說神鷹羽翼，瑪雅合成爐鍛造「三代翅膀」的終極觸媒。',
+});
+
+reg({
+  id: 'ticket_blood_castle',
+  name: '透明披風 (血色城堡門票)',
+  category: 'ticket',
+  tier: 3,
+  ticketFor: 'blood_castle',
+  req: { level: 1 },
+  buyPrice: 20000,
+  maxDurability: 1,
+  color: '#f43f5e',
+  accentColor: '#fecdd3',
+  iconType: 'ticket',
+  description: '於瑪雅合成爐鍛造的「透明披風」，用於進入經典副本「血色城堡」（第三期開放）。',
+});
+
+reg({
+  id: 'ticket_devil_square',
+  name: '惡魔廣場通行證',
+  category: 'ticket',
+  tier: 3,
+  ticketFor: 'devil_square',
+  req: { level: 1 },
+  buyPrice: 20000,
+  maxDurability: 1,
+  color: '#a855f7',
+  accentColor: '#e9d5ff',
+  iconType: 'ticket',
+  description: '於瑪雅合成爐鍛造的「惡魔廣場通行證」，用於挑戰限時波次「惡魔廣場」（第三期開放）。',
+});
+
+// ============================================================================
+// 8. 1st ~ 3rd Gen Wings (Class-Deterministic Chain + Legacy Starter Compatibility)
+// ============================================================================
 reg({
   id: 'wing_gen1_starter',
   name: '一代・奇蹟之翼',
   category: 'wings',
   slot: 'wings',
   tier: 2,
+  wingGen: 1,
   baseDef: 18,
   wingDmgPct: 16,
   wingAbsorbPct: 14,
@@ -499,62 +650,268 @@ reg({
   color: '#38bdf8',
   accentColor: '#e0f2fe',
   iconType: 'wings',
-  description: '一代光羽之翼：增傷 +16%、吸收傷害 +14%，裝備即可飛入「天空之城」。',
+  description: '一代光羽之翼：增傷 +16%、吸收傷害 +14%，裝備即可飛入「天空之城」，亦可投入合成爐升級二代翅膀。',
 });
 
+interface WingBlueprint {
+  id: string;
+  name: string;
+  gen: 1 | 2 | 3;
+  classId: ClassId;
+  def: number;
+  dmgPct: number;
+  absorbPct: number;
+  reqLevel: number;
+  color: string;
+  accent: string;
+  price: number;
+}
+
+const CLASS_WINGS: WingBlueprint[] = [
+  // Gen 1 (Deterministic by Class)
+  { id: 'wing_gen1_satan', name: '一代・惡魔之翼', gen: 1, classId: 'dk', def: 24, dmgPct: 18, absorbPct: 16, reqLevel: 1, color: '#dc2626', accent: '#fca5a5', price: 65000 },
+  { id: 'wing_gen1_heaven', name: '一代・天使之翼', gen: 1, classId: 'dw', def: 22, dmgPct: 18, absorbPct: 16, reqLevel: 1, color: '#38bdf8', accent: '#e0f2fe', price: 65000 },
+  { id: 'wing_gen1_elf', name: '一代・精靈之翼', gen: 1, classId: 'fe', def: 22, dmgPct: 18, absorbPct: 16, reqLevel: 1, color: '#10b981', accent: '#a7f3d0', price: 65000 },
+  { id: 'wing_gen1_darkness', name: '一代・暗黑魔翼', gen: 1, classId: 'mg', def: 24, dmgPct: 19, absorbPct: 16, reqLevel: 1, color: '#9333ea', accent: '#e9d5ff', price: 65000 },
+  { id: 'wing_gen1_lord', name: '一代・王者披風', gen: 1, classId: 'dl', def: 24, dmgPct: 19, absorbPct: 16, reqLevel: 1, color: '#d97706', accent: '#fef08a', price: 65000 },
+
+  // Gen 2 (Deterministic by Class, crafted with Loch's Feather)
+  { id: 'wing_gen2_dragon', name: '二代・飛龍之翼', gen: 2, classId: 'dk', def: 52, dmgPct: 32, absorbPct: 28, reqLevel: 80, color: '#ea580c', accent: '#fde047', price: 220000 },
+  { id: 'wing_gen2_soul', name: '二代・魔魂之翼', gen: 2, classId: 'dw', def: 48, dmgPct: 32, absorbPct: 28, reqLevel: 80, color: '#2563eb', accent: '#7dd3fc', price: 220000 },
+  { id: 'wing_gen2_spirit', name: '二代・聖靈之翼', gen: 2, classId: 'fe', def: 48, dmgPct: 32, absorbPct: 28, reqLevel: 80, color: '#059669', accent: '#fef08a', price: 220000 },
+  { id: 'wing_gen2_darkness', name: '二代・暗黑之翼', gen: 2, classId: 'mg', def: 52, dmgPct: 33, absorbPct: 28, reqLevel: 80, color: '#7e22ce', accent: '#f0abfc', price: 220000 },
+  { id: 'wing_gen2_lord', name: '二代・聖導披風', gen: 2, classId: 'dl', def: 52, dmgPct: 33, absorbPct: 28, reqLevel: 80, color: '#b45309', accent: '#fef08a', price: 220000 },
+
+  // Gen 3 (Deterministic by Class, crafted with Condor's Feather)
+  { id: 'wing_gen3_storm', name: '三代・暴風之翼', gen: 3, classId: 'dk', def: 92, dmgPct: 48, absorbPct: 42, reqLevel: 150, color: '#f59e0b', accent: '#ffffff', price: 680000 },
+  { id: 'wing_gen3_space', name: '三代・時空之翼', gen: 3, classId: 'dw', def: 88, dmgPct: 48, absorbPct: 42, reqLevel: 150, color: '#06b6d4', accent: '#e0f2fe', price: 680000 },
+  { id: 'wing_gen3_illusion', name: '三代・幻影之翼', gen: 3, classId: 'fe', def: 88, dmgPct: 48, absorbPct: 42, reqLevel: 150, color: '#ec4899', accent: '#fef08a', price: 680000 },
+  { id: 'wing_gen3_ruin', name: '三代・破滅之翼', gen: 3, classId: 'mg', def: 92, dmgPct: 50, absorbPct: 42, reqLevel: 150, color: '#a855f7', accent: '#fde047', price: 680000 },
+  { id: 'wing_gen3_emperor', name: '三代・帝王披風', gen: 3, classId: 'dl', def: 92, dmgPct: 50, absorbPct: 42, reqLevel: 150, color: '#eab308', accent: '#ffffff', price: 680000 },
+];
+
+for (const w of CLASS_WINGS) {
+  const tier = w.gen === 1 ? 3 : w.gen === 2 ? 5 : 7;
+  reg({
+    id: w.id,
+    name: w.name,
+    category: 'wings',
+    slot: 'wings',
+    tier,
+    wingGen: w.gen,
+    classes: [w.classId],
+    baseDef: w.def,
+    wingDmgPct: w.dmgPct,
+    wingAbsorbPct: w.absorbPct,
+    req: { level: w.reqLevel, classes: [w.classId] },
+    buyPrice: w.price,
+    maxDurability: 140 + w.gen * 40,
+    color: w.color,
+    accentColor: w.accent,
+    iconType: 'wings',
+    description: `${w.gen}代職業專屬神翼：增傷 +${w.dmgPct}%、傷害吸收 +${w.absorbPct}%，穿戴即解鎖「天空之城」與飛行姿態！`,
+  });
+}
+
+// Legacy Gen 2 compatibility alias
 reg({
   id: 'wing_gen2_hero',
   name: '二代・飛龍神翼',
   category: 'wings',
   slot: 'wings',
   tier: 5,
-  baseDef: 45,
-  wingDmgPct: 30,
-  wingAbsorbPct: 26,
-  req: { level: 120 },
-  buyPrice: 180000,
-  maxDurability: 160,
+  wingGen: 2,
+  baseDef: 48,
+  wingDmgPct: 32,
+  wingAbsorbPct: 28,
+  req: { level: 80 },
+  buyPrice: 220000,
+  maxDurability: 180,
   color: '#f59e0b',
   accentColor: '#fef08a',
   iconType: 'wings',
-  description: '二代進階神翼：增傷 +30%、吸收傷害 +26%，飛行解鎖天空之城。',
+  description: '二代進階神翼：增傷 +32%、吸收傷害 +28%，飛行解鎖天空之城。',
 });
 
+// ============================================================================
+// 9. Five Iconic MU Pets & Mounts (Never Lose Durability, Never Disappear!)
+// ============================================================================
 reg({
-  id: 'wing_gen3_storm',
-  name: '三代・神鷹之翼',
-  category: 'wings',
-  slot: 'wings',
-  tier: 7,
-  baseDef: 85,
-  wingDmgPct: 45,
-  wingAbsorbPct: 40,
-  req: { level: 260 },
-  buyPrice: 650000,
-  maxDurability: 220,
-  color: '#a855f7',
-  accentColor: '#fde047',
-  iconType: 'wings',
-  description: '三代終極聖翼：增傷 +45%、吸收傷害 +40%，散發神聖極光羽翼。',
-});
-
-// Phase 2 Pet slot preview item (Guardian Angel)
-reg({
-  id: 'pet_angel_preview',
-  name: '守護天使 (體驗)',
+  id: 'pet_angel',
+  name: '守護天使',
   category: 'pet',
   slot: 'pet',
-  tier: 2,
-  baseDef: 10,
-  wingAbsorbPct: 12,
+  tier: 3,
+  petKind: 'angel',
+  petMode: 'follow',
+  petAbsorbPct: 20,
   req: { level: 1 },
-  buyPrice: 40000,
+  buyPrice: 60000,
   maxDurability: 255,
   color: '#fde047',
   accentColor: '#ffffff',
-  iconType: 'pet',
-  description: '不扣耐久的小守護天使：額外吸收 12% 傷害（完整五隻寵物系統於第二期擴充）。',
+  iconType: 'pet_angel',
+  description: '隨侍身側的神聖守護天使：吸收 20% 傷害，不扣耐久、永不消失。',
 });
+
+reg({
+  id: 'pet_imp',
+  name: '小惡魔',
+  category: 'pet',
+  slot: 'pet',
+  tier: 3,
+  petKind: 'imp',
+  petMode: 'follow',
+  petDmgPct: 30,
+  req: { level: 1 },
+  buyPrice: 60000,
+  maxDurability: 255,
+  color: '#ef4444',
+  accentColor: '#fb923c',
+  iconType: 'pet_imp',
+  description: '狂暴的火焰小惡魔夥伴：傷害 +30%，不扣耐久、永不消失。',
+});
+
+reg({
+  id: 'pet_uniria',
+  name: '彩雲獸',
+  category: 'pet',
+  slot: 'pet',
+  tier: 4,
+  petKind: 'uniria',
+  petMode: 'mount',
+  petMoveSpeedBonus: 55,
+  req: { level: 1 },
+  buyPrice: 90000,
+  maxDurability: 255,
+  color: '#e0f2fe',
+  accentColor: '#38bdf8',
+  iconType: 'pet_uniria',
+  description: '踏雲疾馳的獨角聖獸坐騎：移動速度大幅提升 (+55)，不扣耐久、永不消失，亦可合成恐龍獸。',
+});
+
+reg({
+  id: 'pet_dinorant',
+  name: '恐龍獸',
+  category: 'pet',
+  slot: 'pet',
+  tier: 5,
+  petKind: 'dinorant',
+  petMode: 'mount',
+  petDmgPct: 15,
+  petAbsorbPct: 10,
+  petMoveSpeedBonus: 65,
+  petCanFlyIcarus: true,
+  req: { level: 1 },
+  buyPrice: 180000,
+  maxDurability: 255,
+  color: '#10b981',
+  accentColor: '#fde047',
+  iconType: 'pet_dinorant',
+  description: '飛龍座騎恐龍獸：傷害 +15%、吸收 10% 傷害、移動 +65，且可直接飛往「天空之城」，不扣耐久、永不消失。',
+});
+
+reg({
+  id: 'pet_fenrir',
+  name: '炎狼獸',
+  category: 'pet',
+  slot: 'pet',
+  tier: 7,
+  petKind: 'fenrir',
+  petMode: 'mount',
+  petDmgPct: 20,
+  petAbsorbPct: 10,
+  petMoveSpeedBonus: 105,
+  req: { level: 1 },
+  buyPrice: 450000,
+  maxDurability: 255,
+  color: '#dc2626',
+  accentColor: '#facc15',
+  iconType: 'pet_fenrir',
+  description: '奇蹟大陸最快王者坐騎「炎狼獸」：極速奔馳 (+105)、傷害 +20%、吸收 10%，不扣耐久、永不消失。',
+});
+
+// Legacy preview pet compatibility
+reg({
+  id: 'pet_angel_preview',
+  name: '守護天使',
+  category: 'pet',
+  slot: 'pet',
+  tier: 3,
+  petKind: 'angel',
+  petMode: 'follow',
+  petAbsorbPct: 20,
+  req: { level: 1 },
+  buyPrice: 60000,
+  maxDurability: 255,
+  color: '#fde047',
+  accentColor: '#ffffff',
+  iconType: 'pet_angel',
+  description: '隨侍身側的神聖守護天使：吸收 20% 傷害，不扣耐久、永不消失。',
+});
+
+// ============================================================================
+// 10. Class Skill Books (Monster Drops -> Click in Bag to Learn, Level-only Gate)
+// ============================================================================
+interface SkillBookBlueprint {
+  id: string;
+  name: string;
+  skillId: string;
+  classes: ClassId[];
+  reqLevel: number;
+  tier: number;
+  color: string;
+  desc: string;
+}
+
+const SKILL_BOOKS: SkillBookBlueprint[] = [
+  // DK
+  { id: 'book_twisting_slash', name: '迴旋斬技能之石', skillId: 'twisting_slash', classes: ['dk', 'mg'], reqLevel: 1, tier: 1, color: '#f97316', desc: '點擊學習「迴旋斬」：高速旋風烈焰斬擊周圍所有敵人。' },
+  { id: 'book_swell_life', name: '生命之光技能之石', skillId: 'swell_life', classes: ['dk'], reqLevel: 1, tier: 1, color: '#ef4444', desc: '點擊學習「生命之光」：戰吼大幅提升最大生命值。' },
+  { id: 'book_death_stab', name: '襲風刺技能之石', skillId: 'death_stab', classes: ['dk'], reqLevel: 15, tier: 2, color: '#dc2626', desc: '點擊學習「襲風刺」：風暴穿刺造成爆發單體與近身傷害。' },
+  { id: 'book_rageful_blow', name: '雷霆裂閃技能之石', skillId: 'rageful_blow', classes: ['dk'], reqLevel: 60, tier: 4, color: '#f59e0b', desc: '點擊學習「雷霆裂閃」：躍擊大地引發金色雷霆大範圍衝擊波。' },
+  { id: 'book_knight_combo', name: '騎士連擊秘典', skillId: 'knight_combo', classes: ['dk'], reqLevel: 150, tier: 6, color: '#fde047', desc: '二轉騎士奧義書：學習「騎士連擊」，施放三段毀滅聖光爆裂！' },
+
+  // DW
+  { id: 'book_evil_spirits', name: '黑龍波魔法書', skillId: 'evil_spirits', classes: ['dw', 'mg'], reqLevel: 1, tier: 1, color: '#818cf8', desc: '點擊學習「黑龍波」：召喚暗黑魔龍大範圍橫掃全場。' },
+  { id: 'book_soul_barrier', name: '守護之魂魔法書', skillId: 'soul_barrier', classes: ['dw'], reqLevel: 1, tier: 1, color: '#38bdf8', desc: '點擊學習「守護之魂」：張開奧術護盾大幅吸收傷害。' },
+  { id: 'book_ice_storm', name: '冰風暴魔法書', skillId: 'ice_storm', classes: ['dw'], reqLevel: 18, tier: 2, color: '#0ea5e9', desc: '點擊學習「冰風暴」：降下漫天寒冰風暴重創範圍魔物。' },
+  { id: 'book_hellfire', name: '地獄火魔法書', skillId: 'hellfire', classes: ['dw'], reqLevel: 35, tier: 3, color: '#f97316', desc: '點擊學習「地獄火」：引爆周身煉獄火海焚盡魔物。' },
+  { id: 'book_nova_blast', name: '星辰一怒魔法書', skillId: 'nova_blast', classes: ['dw'], reqLevel: 150, tier: 6, color: '#60a5fa', desc: '二轉魔導師終極秘典：學習「星辰一怒」，釋放超新星大範圍轟炸！' },
+
+  // FE
+  { id: 'book_elf_atk_buff', name: '攻擊之光魔法書', skillId: 'elf_atk_buff', classes: ['fe'], reqLevel: 1, tier: 1, color: '#facc15', desc: '點擊學習「攻擊之光」：精靈祝福大幅強化攻擊力。' },
+  { id: 'book_elf_def_buff', name: '防禦之光魔法書', skillId: 'elf_def_buff', classes: ['fe'], reqLevel: 8, tier: 1, color: '#38bdf8', desc: '點擊學習「防禦之光」：精靈聖光強化護甲防禦。' },
+  { id: 'book_penetration', name: '穿透箭技能之石', skillId: 'penetration', classes: ['fe'], reqLevel: 20, tier: 2, color: '#34d399', desc: '點擊學習「穿透箭」：強力貫穿星辰神箭重創直線目標。' },
+  { id: 'book_ice_arrow', name: '冰封箭技能之石', skillId: 'ice_arrow', classes: ['fe'], reqLevel: 80, tier: 5, color: '#22d3ee', desc: '點擊學習「冰封箭」：射出極寒冰晶箭炸裂大範圍寒霜傷害！' },
+
+  // MG
+  { id: 'book_flame_strike', name: '天雷閃魔法書', skillId: 'flame_strike', classes: ['mg'], reqLevel: 25, tier: 3, color: '#a855f7', desc: '點擊學習「天雷閃」：魔武雷火斬擊造成巨額能量傷害。' },
+  { id: 'book_gigantic_storm', name: '閃電轟頂魔法書', skillId: 'gigantic_storm', classes: ['mg'], reqLevel: 120, tier: 6, color: '#e879f9', desc: '點擊學習「閃電轟頂」：召喚紫金雷暴覆蓋全場敵軍！' },
+
+  // DL
+  { id: 'book_dl_crit_cmd', name: '致命聖印卷軸', skillId: 'dl_crit_cmd', classes: ['dl'], reqLevel: 1, tier: 1, color: '#fbbf24', desc: '點擊學習「致命聖印」：聖導指揮技，大幅強化暴擊與爆發傷害。' },
+  { id: 'book_earthshake', name: '聖極衝擊卷軸', skillId: 'earthshake', classes: ['dl'], reqLevel: 18, tier: 2, color: '#eab308', desc: '點擊學習「聖極衝擊」：戰意震地釋放大範圍神聖衝擊波。' },
+  { id: 'book_fire_scream', name: '火舞旋風卷軸', skillId: 'fire_scream', classes: ['dl'], reqLevel: 90, tier: 5, color: '#f97316', desc: '點擊學習「火舞旋風」：召喚烈焰龍捲橫掃大片敵軍！' },
+];
+
+for (const sb of SKILL_BOOKS) {
+  reg({
+    id: sb.id,
+    name: sb.name,
+    category: 'skillbook',
+    tier: sb.tier,
+    classes: sb.classes,
+    teachesSkillId: sb.skillId,
+    req: { level: sb.reqLevel, classes: sb.classes },
+    buyPrice: 4000 + sb.tier * 6500,
+    maxDurability: 1,
+    color: sb.color,
+    accentColor: '#ffffff',
+    iconType: 'skillbook',
+    description: `${sb.desc}（需求：Lv.${sb.reqLevel}，背包點擊即可學習）`,
+  });
+}
 
 export const ITEM_TEMPLATES: Record<string, ItemTemplate> = ITEMS;
 
@@ -562,6 +919,12 @@ export function getItemTemplate(id: string): ItemTemplate {
   const t = ITEMS[id];
   if (!t) throw new Error(`Unknown item template: ${id}`);
   return t;
+}
+
+export function getSkillBookTemplatesForClass(classId: ClassId): ItemTemplate[] {
+  return Object.values(ITEMS).filter(
+    (it) => it.category === 'skillbook' && it.classes?.includes(classId)
+  );
 }
 
 export function getShopCatalog(classId: ClassId): ItemTemplate[] {
@@ -574,8 +937,8 @@ export function getShopCatalog(classId: ClassId): ItemTemplate[] {
     ITEMS.jewel_soul,
     ITEMS.jewel_life,
     ITEMS.jewel_chaos,
-    ITEMS.wing_gen1_starter,
-    ITEMS.pet_angel_preview,
+    ITEMS.jewel_creation,
+    ITEMS.mat_loch_feather,
     ITEMS.shd_round,
     ITEMS.acc_neck_lightning,
     ITEMS.acc_ring_ice,
@@ -584,6 +947,7 @@ export function getShopCatalog(classId: ClassId): ItemTemplate[] {
     (it) =>
       it.classes?.includes(classId) &&
       (it.category === 'weapon' || it.category === 'armor') &&
+      !it.isChaosWeapon &&
       it.tier <= 3
   );
   return [...consumables, ...classGear];
@@ -610,6 +974,7 @@ export function getLootPoolForLevel(monsterLevel: number): ItemTemplate[] {
       (it.category === 'weapon' ||
         it.category === 'armor' ||
         it.category === 'accessory') &&
+      !it.isChaosWeapon &&
       it.tier >= minTier &&
       it.tier <= maxTier
   );

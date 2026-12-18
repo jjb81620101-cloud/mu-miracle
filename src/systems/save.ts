@@ -74,16 +74,20 @@ export function createNewPlayer(classId: ClassId = 'dk', name?: string): PlayerS
       createItemInstance('jewel_bless', { quantity: 8 }),
       createItemInstance('jewel_soul', { quantity: 5 }),
       createItemInstance('jewel_life', { quantity: 3 }),
-      createItemInstance('jewel_chaos', { quantity: 2 }),
+      createItemInstance('jewel_chaos', { quantity: 3 }),
+      createItemInstance('jewel_creation', { quantity: 1 }),
+      createItemInstance(cls.starterSkillBookId, { quantity: 1 }),
       createItemInstance('shd_round', { enhanceLevel: 0, hasLuck: true }),
     ],
     storagePagesUnlocked: 1,
-    skillBar: [...cls.defaultSkills].slice(0, 5),
+    learnedSkills: [...cls.starterLearnedSkills],
+    skillBar: [...cls.starterLearnedSkills].slice(0, 5),
     classChange: {
       questStage: 'none',
       tokenCount: 0,
       requiredTokens: 0,
     },
+    masterBranches: { defense: 0, skill: 0, attack: 0 },
     autoSettings: {
       autoHunt: false,
       autoPotion: true,
@@ -103,6 +107,14 @@ export function createNewPlayer(classId: ClassId = 'dk', name?: string): PlayerS
 }
 
 export function createSaveEnvelope(player: PlayerSaveData, now: number = Date.now()): SaveEnvelope {
+  const ownedPets = Array.from(
+    new Set([
+      ...(player.equipment.pet ? [player.equipment.pet.templateId] : []),
+      ...player.inventory
+        .filter((i) => i.templateId.startsWith('pet_'))
+        .map((i) => i.templateId),
+    ])
+  );
   return {
     version: SAVE_SCHEMA_VERSION,
     savedAt: now,
@@ -110,8 +122,8 @@ export function createSaveEnvelope(player: PlayerSaveData, now: number = Date.no
     extensions: {
       phase2: {
         chaosMachineUnlocked: true,
-        learnedSkillBooks: [],
-        ownedPets: [],
+        learnedSkillBooks: [...(player.learnedSkills ?? [])],
+        ownedPets,
         wingCraftHistory: 0,
       },
       phase3: {
@@ -149,8 +161,14 @@ export function deserializeSave(raw: string | null): SaveEnvelope | null {
     }
     if (!Array.isArray(p.inventory)) p.inventory = [];
     if (!p.equipment || typeof p.equipment !== 'object') p.equipment = {};
+    if (!Array.isArray(p.learnedSkills) || p.learnedSkills.length === 0) {
+      p.learnedSkills = [...CLASSES[p.classId].starterLearnedSkills];
+    }
     if (!Array.isArray(p.skillBar) || p.skillBar.length === 0) {
-      p.skillBar = [...CLASSES[p.classId].defaultSkills].slice(0, 5);
+      p.skillBar = [...p.learnedSkills].slice(0, 5);
+    }
+    if (!p.masterBranches) {
+      p.masterBranches = { defense: 0, skill: 0, attack: 0 };
     }
     if (!p.autoSettings) {
       p.autoSettings = {

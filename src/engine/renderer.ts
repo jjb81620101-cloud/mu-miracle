@@ -175,7 +175,8 @@ export class WorldRenderer {
       world.playerAnimPhase,
       world.playerAttackAnim,
       world.playerHitFlash,
-      world.activeBuffs.length > 0
+      world.activeBuffs.length > 0,
+      world.map.id === 'icarus'
     );
 
     // Move target marker

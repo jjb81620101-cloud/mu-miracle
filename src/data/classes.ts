@@ -14,6 +14,9 @@ export interface ClassDef {
   hpPerVit: number;
   mpPerEne: number;
   defaultSkills: string[];
+  starterLearnedSkills: string[];
+  starterSkillBookId: string;
+  job2SkillBookId?: string;
   starterWeaponId: string;
   starterSetId: string;
   primaryColor: string;
@@ -38,6 +41,9 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     hpPerVit: 3.5,
     mpPerEne: 1.0,
     defaultSkills: ['twisting_slash', 'death_stab', 'swell_life'],
+    starterLearnedSkills: ['twisting_slash'],
+    starterSkillBookId: 'book_swell_life',
+    job2SkillBookId: 'book_knight_combo',
     starterWeaponId: 'wpn_dk_1',
     starterSetId: 'dk_set_1',
     primaryColor: '#b91c1c',
@@ -60,6 +66,9 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     hpPerVit: 2.2,
     mpPerEne: 2.5,
     defaultSkills: ['evil_spirits', 'ice_storm', 'hellfire', 'soul_barrier'],
+    starterLearnedSkills: ['evil_spirits'],
+    starterSkillBookId: 'book_soul_barrier',
+    job2SkillBookId: 'book_nova_blast',
     starterWeaponId: 'wpn_dw_1',
     starterSetId: 'dw_set_1',
     primaryColor: '#1d4ed8',
@@ -82,6 +91,9 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     hpPerVit: 2.5,
     mpPerEne: 1.8,
     defaultSkills: ['triple_shot', 'penetration', 'elf_heal', 'elf_atk_buff', 'elf_def_buff'],
+    starterLearnedSkills: ['triple_shot', 'elf_heal'],
+    starterSkillBookId: 'book_elf_atk_buff',
+    job2SkillBookId: 'book_ice_arrow',
     starterWeaponId: 'wpn_fe_1',
     starterSetId: 'fe_set_1',
     primaryColor: '#047857',
@@ -104,6 +116,8 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     hpPerVit: 2.8,
     mpPerEne: 2.0,
     defaultSkills: ['power_slash', 'evil_spirits', 'twisting_slash', 'flame_strike'],
+    starterLearnedSkills: ['power_slash'],
+    starterSkillBookId: 'book_twisting_slash',
     starterWeaponId: 'wpn_mg_1',
     starterSetId: 'mg_set_1',
     primaryColor: '#6d28d9',
@@ -126,6 +140,8 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     hpPerVit: 2.6,
     mpPerEne: 1.8,
     defaultSkills: ['fire_burst', 'earthshake', 'dl_crit_cmd'],
+    starterLearnedSkills: ['fire_burst'],
+    starterSkillBookId: 'book_dl_crit_cmd',
     starterWeaponId: 'wpn_dl_1',
     starterSetId: 'dl_set_1',
     primaryColor: '#a16207',

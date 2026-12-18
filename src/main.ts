@@ -71,8 +71,8 @@ function bootstrap(): void {
         onNpcInteract: (npc: NpcDef) => {
           if (npc.role === 'priestess') {
             hud.panels.open('priestess');
-          } else if (npc.role === 'goblin_preview') {
-            hud.panels.open('enhance');
+          } else if (npc.role === 'chaos_goblin' || npc.role === 'goblin_preview') {
+            hud.panels.open('chaos_goblin');
           } else {
             hud.panels.open('shop');
           }

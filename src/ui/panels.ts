@@ -1,11 +1,14 @@
+import { CHAOS_RECIPES, type ChaosRecipeCategory } from '../data/chaosRecipes';
 import { CLASS_LIST, CLASSES, getClassDisplayName } from '../data/classes';
 import { getGlowTier } from '../data/enhancement';
 import { ALL_EXC_AFFIXES, getExcellentRarityLabel } from '../data/excellent';
 import { getItemTemplate, getShopCatalog } from '../data/items';
 import { MAP_ORDER, MAPS } from '../data/maps';
 import type { GameWorld } from '../engine/world';
+import { executeChaosRecipe, previewChaosRecipe } from '../systems/chaosMachine';
 import {
   acceptClassChangeQuest,
+  allocateMasterBranch,
   completeClassChangeQuest,
   getClassChangeStatus,
 } from '../systems/classChange';
@@ -27,9 +30,17 @@ import {
   getMaxInventorySlots,
 } from '../systems/loot';
 import {
+  checkSkillBookLearn,
+  getClassSkills,
+  isSkillLearned,
+  learnSkillBookFromInventory,
+  toggleSkillInBar,
+} from '../systems/skillBooks';
+import {
+  canFlyToIcarus,
   checkItemRequirements,
+  getEquippedPetTemplate,
   getItemEffectiveStats,
-  hasEquippedWings,
 } from '../systems/stats';
 import type { ClassId, EquipSlot, ItemInstance, StatKey } from '../types/game';
 import { renderMinimapCanvas } from './minimap';
@@ -39,11 +50,14 @@ export type ModalType =
   | 'character'
   | 'inventory'
   | 'enhance'
+  | 'chaos_goblin'
   | 'teleport'
   | 'shop'
   | 'minimap'
   | 'priestess'
   | 'auto_config';
+
+export type ChaosTabType = ChaosRecipeCategory | 'enhance_high';
 
 const SLOT_LABELS: Array<{ slot: EquipSlot; label: string }> = [
   { slot: 'mainHand', label: '主武器' },
@@ -71,6 +85,9 @@ export class PanelManager {
   selectedItemUid: string | null = null;
   selectedBagPage = 0; // 0 = main bag, 1..2 = expanded storage tabs
   enhanceTargetUid: string | null = null;
+  chaosTab: ChaosTabType = 'wings';
+  chaosForgeState: 'idle' | 'forging' | 'success' | 'fail' = 'idle';
+  chaosForgeMessage = '放入固定配方材料，公開顯示機率與費用，開始瑪雅鍛造！';
   bigMinimapCanvas: HTMLCanvasElement | null = null;
 
   private readonly host: HTMLElement;
@@ -85,11 +102,14 @@ export class PanelManager {
 
   open(modal: ModalType): void {
     this.activeModal = modal;
-    if (modal === 'enhance' && !this.enhanceTargetUid) {
+    if ((modal === 'enhance' || modal === 'chaos_goblin') && !this.enhanceTargetUid) {
       this.enhanceTargetUid =
         this.world.player.equipment.mainHand?.uid ??
         this.world.player.equipment.armor?.uid ??
         null;
+    }
+    if (modal === 'chaos_goblin') {
+      this.chaosForgeState = 'idle';
     }
     this.render();
   }
@@ -108,9 +128,10 @@ export class PanelManager {
     }
 
     const titleMap: Record<Exclude<ModalType, null>, string> = {
-      character: '⚔️ 角色屬性與轉職',
+      character: '⚔️ 角色屬性、技能與轉職',
       inventory: '🎒 背包紙娃娃與擴充倉庫',
       enhance: '💎 寶石強化與追加系統',
+      chaos_goblin: '🔥 瑪雅哥布林合成爐 (Chaos Goblin)',
       teleport: '🌀 奇蹟大陸傳送陣',
       shop: '🛒 城鎮商店與裝備修理',
       minimap: `🗺️ ${this.world.map.name} 全景小地圖（點擊尋路）`,
@@ -150,6 +171,9 @@ export class PanelManager {
         break;
       case 'enhance':
         this.renderEnhance(body);
+        break;
+      case 'chaos_goblin':
+        this.renderChaosGoblin(body);
         break;
       case 'teleport':
         this.renderTeleport(body);
@@ -266,6 +290,8 @@ export class PanelManager {
         <div class="mu-derived-cell"><span>傷害減少</span><strong>${Math.round(d.damageReduction * 100)}%</strong></div>
         <div class="mu-derived-cell"><span>傷害反射</span><strong>${Math.round(d.damageReflect * 100)}%</strong></div>
         <div class="mu-derived-cell"><span>翅膀增傷/吸收</span><strong>+${Math.round(d.wingDmgBonus * 100)}% / ${Math.round(d.wingDmgAbsorb * 100)}%</strong></div>
+        <div class="mu-derived-cell"><span>寵物增傷/吸收</span><strong style="color:#fde047">+${Math.round(d.petDmgBonus * 100)}% / ${Math.round(d.petDmgAbsorb * 100)}%</strong></div>
+        <div class="mu-derived-cell"><span>移動 / 天空飛行</span><strong style="color:#38bdf8">${Math.round(d.moveSpeed)} · ${d.canFlyIcarus ? '✓可飛' : '✕無翼'}</strong></div>
       </div>
       ${
         d.setBonusDesc.length > 0
@@ -275,7 +301,46 @@ export class PanelManager {
     `;
     body.append(derSec);
 
-    // Section 3: Class Change Preview
+    // Section 2.5: Class Skills & Learned Skill Books Management
+    const skillSec = document.createElement('div');
+    skillSec.className = 'mu-section';
+    const classSkills = getClassSkills(p);
+    skillSec.innerHTML = `
+      <div class="mu-section-title">
+        <span>📖 職業技能與技能書習得</span>
+        <span class="mu-list-sub">快捷列 ${p.skillBar.length}/5</span>
+      </div>
+      <div class="mu-list-sub">怪物掉落職業技能書，於背包點擊學習（門檻簡化為等級），習得後可自由配置至快捷列。</div>
+    `;
+    for (const sk of classSkills) {
+      const learned = isSkillLearned(p, sk.id);
+      const slotted = p.skillBar.includes(sk.id);
+      const row = document.createElement('div');
+      row.className = 'mu-list-row';
+      row.innerHTML = `
+        <div class="mu-list-info">
+          <strong style="color:${learned ? sk.color : '#64748b'}">${sk.name} ${learned ? '' : '(未習得)'}</strong>
+          <span class="mu-list-sub">${sk.description}</span>
+          <span class="mu-list-sub">需求 Lv.${sk.reqLevel}${sk.reqJobTier ? ' · 需二轉' : ''} ｜ ${sk.mpCost} MP ｜ 冷卻 ${sk.cooldown}s</span>
+        </div>
+      `;
+      const btn = document.createElement('button');
+      btn.className = `mu-btn sm ${slotted ? 'success' : 'secondary'}`;
+      btn.textContent = !learned ? '待打書' : slotted ? '✓ 快捷列' : '配置';
+      btn.disabled = !learned;
+      btn.addEventListener('click', () => {
+        const res = toggleSkillInBar(p, sk.id);
+        this.world.markDirty();
+        this.cb.onToast(res.message, res.ok ? 'gold' : 'info');
+        this.cb.onRefresh();
+        this.render();
+      });
+      row.append(btn);
+      skillSec.append(row);
+    }
+    body.append(skillSec);
+
+    // Section 3: Class Change & 3rd Master Tree
     const ccSec = document.createElement('div');
     ccSec.className = 'mu-section';
     const ccStatus = getClassChangeStatus(p);
@@ -283,11 +348,29 @@ export class PanelManager {
       <div class="mu-section-title"><span>轉職進度（二轉 Lv.150 / 三轉大師 Lv.400）</span></div>
       <div style="font-size:12px">${ccStatus.summary}</div>
     `;
+    const ccActions = document.createElement('div');
+    ccActions.className = 'mu-card-actions';
     const ccBtn = document.createElement('button');
     ccBtn.className = 'mu-btn sm';
-    ccBtn.textContent = '前往冰風谷祭司轉職介面';
+    ccBtn.textContent = '✨ 開啟祭司轉職介面';
     ccBtn.addEventListener('click', () => this.open('priestess'));
-    ccSec.append(ccBtn);
+    ccActions.append(ccBtn);
+
+    if (p.mapId !== 'devias' && p.level >= 15) {
+      const warpDeviasBtn = document.createElement('button');
+      warpDeviasBtn.className = 'mu-btn sm secondary';
+      warpDeviasBtn.textContent = '❄️ 前往冰風谷祭司';
+      warpDeviasBtn.addEventListener('click', () => {
+        const res = this.world.changeMap('devias', { viaWarp: true, x: 520, y: 1185 });
+        if (res.ok) this.close();
+      });
+      ccActions.append(warpDeviasBtn);
+    }
+    ccSec.append(ccActions);
+
+    if (p.jobTier >= 2) {
+      ccSec.append(this.buildMasterTreeWidget());
+    }
     body.append(ccSec);
 
     // Section 4: Switch / Try All 5 Classic Classes
@@ -413,10 +496,20 @@ export class PanelManager {
       if (item) {
         const tpl = getItemTemplate(item.templateId);
         const isExc = item.excellentAffixes.length > 0;
-        box.className = `mu-slot-box ${isExc ? 'excellent' : ''} ${tpl.category === 'jewel' ? 'jewel' : ''} ${item.uid === this.selectedItemUid ? 'selected' : ''}`;
+        const catClass =
+          tpl.category === 'jewel'
+            ? 'jewel'
+            : tpl.category === 'skillbook'
+              ? 'skillbook'
+              : tpl.category === 'pet'
+                ? 'pet'
+                : tpl.category === 'material'
+                  ? 'material'
+                  : '';
+        box.className = `mu-slot-box ${isExc ? 'excellent' : ''} ${catClass} ${item.uid === this.selectedItemUid ? 'selected' : ''}`;
         box.innerHTML = `
           ${item.enhanceLevel > 0 ? `<span class="mu-slot-enh">+${item.enhanceLevel}</span>` : ''}
-          <span class="mu-slot-name ${isExc ? 'exc' : ''}">${tpl.name}</span>
+          <span class="mu-slot-name ${isExc ? 'exc' : ''}">${tpl.category === 'skillbook' ? '📖' : ''}${tpl.name}</span>
           ${item.quantity > 1 ? `<span class="mu-slot-qty">x${item.quantity}</span>` : ''}
         `;
         box.addEventListener('click', () => {
@@ -450,10 +543,29 @@ export class PanelManager {
     if (eff.magicPct > 0) statsLines.push(`魔力增幅：+${eff.magicPct}%`);
     if (eff.defense > 0) statsLines.push(`防禦力：+${eff.defense}`);
     if (tpl.wingDmgPct) {
-      statsLines.push(`翅膀增傷：+${tpl.wingDmgPct + item.enhanceLevel * 2}% ｜ 傷害吸收：+${tpl.wingAbsorbPct! + Math.round(item.enhanceLevel * 1.5)}%`);
+      statsLines.push(
+        `${tpl.wingGen ? `${tpl.wingGen}代光翼｜` : ''}翅膀增傷：+${tpl.wingDmgPct + item.enhanceLevel * 2}% ｜ 傷害吸收：+${tpl.wingAbsorbPct! + Math.round(item.enhanceLevel * 1.5)}%`
+      );
+      statsLines.push('飛行資格：穿戴即解鎖「天空之城」與 3D 飛行姿態');
+    }
+    if (tpl.category === 'pet') {
+      const petBonuses: string[] = [];
+      if (tpl.petDmgPct) petBonuses.push(`傷害 +${tpl.petDmgPct}%`);
+      if (tpl.petAbsorbPct) petBonuses.push(`吸收 ${tpl.petAbsorbPct}% 傷害`);
+      if (tpl.petMoveSpeedBonus) petBonuses.push(`移動速度 +${tpl.petMoveSpeedBonus}`);
+      if (tpl.petCanFlyIcarus) petBonuses.push('可飛往天空之城');
+      statsLines.push(`型態：${tpl.petMode === 'mount' ? '騎乘坐騎 (3D 坐騎)' : '跟隨夥伴 (3D 隨行)'}`);
+      statsLines.push(`加成：${petBonuses.join(' ｜ ')}`);
+      statsLines.push('耐久度：永恆不損（不扣耐久、不消失）');
     }
     if (tpl.category === 'weapon' || tpl.category === 'armor' || tpl.category === 'wings') {
       statsLines.push(`耐久度：${item.durability}/${item.maxDurability} ｜ 發光階梯：${glow.label}`);
+    }
+    if (tpl.category === 'skillbook') {
+      const sbCheck = checkSkillBookLearn(p, item);
+      if (sbCheck.skill) {
+        statsLines.push(`解鎖技能：【${sbCheck.skill.name}】（門檻簡化為等級 Lv.${sbCheck.skill.reqLevel}）`);
+      }
     }
 
     card.innerHTML = `
@@ -480,6 +592,28 @@ export class PanelManager {
 
     const actions = document.createElement('div');
     actions.className = 'mu-card-actions';
+
+    if (tpl.category === 'skillbook' && !equippedSlot) {
+      const sbCheck = checkSkillBookLearn(p, item);
+      const learnBtn = document.createElement('button');
+      learnBtn.className = 'mu-btn sm success';
+      learnBtn.textContent = sbCheck.canLearn
+        ? `📖 點擊學習「${sbCheck.skill?.name ?? '技能'}」`
+        : sbCheck.reason ?? '無法學習';
+      learnBtn.disabled = !sbCheck.canLearn;
+      learnBtn.addEventListener('click', () => {
+        const res = learnSkillBookFromInventory(p, item.uid);
+        if (res.ok) {
+          this.selectedItemUid = null;
+          this.world.triggerChaosForgeVfx(true);
+          this.world.markDirty();
+          this.cb.onRefresh();
+        }
+        this.cb.onToast(res.message, res.ok ? 'green' : 'danger');
+        this.render();
+      });
+      actions.append(learnBtn);
+    }
 
     if (tpl.slot) {
       if (equippedSlot) {
@@ -524,10 +658,15 @@ export class PanelManager {
       if (tpl.category === 'weapon' || tpl.category === 'armor' || tpl.category === 'wings') {
         const enhBtn = document.createElement('button');
         enhBtn.className = 'mu-btn sm';
-        enhBtn.textContent = '💎 前往強化';
+        enhBtn.textContent = item.enhanceLevel >= 9 ? '🔥 合成爐強化 (+10~+15)' : '💎 前往強化';
         enhBtn.addEventListener('click', () => {
           this.enhanceTargetUid = item.uid;
-          this.open('enhance');
+          if (item.enhanceLevel >= 9) {
+            this.chaosTab = 'enhance_high';
+            this.open('chaos_goblin');
+          } else {
+            this.open('enhance');
+          }
         });
         actions.append(enhBtn);
       }
@@ -698,13 +837,344 @@ export class PanelManager {
     });
 
     actRow.append(enhBtn, lifeBtn);
+    if (prev.requiresGoblinForge) {
+      const goGoblinBtn = document.createElement('button');
+      goGoblinBtn.className = 'mu-btn sm';
+      goGoblinBtn.textContent = '🔥 開啟瑪雅哥布林合成爐 (+10~+15 動畫)';
+      goGoblinBtn.addEventListener('click', () => {
+        this.chaosTab = 'enhance_high';
+        this.open('chaos_goblin');
+      });
+      actRow.append(goGoblinBtn);
+    }
     forgeSec.append(actRow);
     body.append(forgeSec);
   }
 
+  private renderChaosGoblin(body: HTMLElement): void {
+    const p = this.world.player;
+    const jewels = countJewels(p);
+    const lochCount = p.inventory
+      .filter((i) => i.templateId === 'mat_loch_feather')
+      .reduce((acc, i) => acc + i.quantity, 0);
+    const condorCount = p.inventory
+      .filter((i) => i.templateId === 'mat_condor_feather')
+      .reduce((acc, i) => acc + i.quantity, 0);
+
+    // 1. Animated Chaos Forge Chamber
+    const chamber = document.createElement('div');
+    chamber.className = `mu-chaos-chamber ${this.chaosForgeState}`;
+    chamber.innerHTML = `
+      <div class="mu-chaos-vortex">
+        <div class="mu-chaos-ring"></div>
+        <div class="mu-chaos-ring inner"></div>
+        <div class="mu-chaos-core">${this.chaosForgeState === 'forging' ? '⚡' : this.chaosForgeState === 'success' ? '✨' : this.chaosForgeState === 'fail' ? '💥' : '🔥'}</div>
+      </div>
+      <div style="min-width:0;flex:1">
+        <div style="font-size:13px;font-weight:800;color:#fef08a">
+          瑪雅哥布林合成爐 · ${this.chaosForgeState === 'forging' ? '能量融合鍛造中...' : this.chaosForgeState === 'success' ? '鍛造成功！' : this.chaosForgeState === 'fail' ? '鍛造失敗' : '固定配方 (機率全公開)'}
+        </div>
+        <div style="font-size:11px;color:#cbd5e1;line-height:1.4;margin-top:2px">${this.chaosForgeMessage}</div>
+      </div>
+    `;
+    body.append(chamber);
+
+    // 2. Materials & Jewels Summary Bar
+    const matSec = document.createElement('div');
+    matSec.className = 'mu-section';
+    matSec.innerHTML = `
+      <div class="mu-section-title">
+        <span>持有寶石與羽毛材料</span>
+        <span class="mu-zen-txt">${p.zen.toLocaleString()} Zen</span>
+      </div>
+      <div class="mu-jewel-strip">
+        <span class="mu-jewel-chip">瑪雅:${jewels.chaos}</span>
+        <span class="mu-jewel-chip">祝福:${jewels.bless}</span>
+        <span class="mu-jewel-chip">靈魂:${jewels.soul}</span>
+        <span class="mu-jewel-chip">生命:${jewels.life}</span>
+        <span class="mu-jewel-chip">創造:${jewels.creation}</span>
+        <span class="mu-jewel-chip" style="border-color:#38bdf8;color:#bae6fd">洛克之羽:${lochCount}</span>
+        <span class="mu-jewel-chip" style="border-color:#f59e0b;color:#fef08a">神鷹之羽:${condorCount}</span>
+      </div>
+    `;
+    body.append(matSec);
+
+    // 3. Five Fixed Recipe Tabs (No Free-form Gambling!)
+    const tabs: Array<{ id: ChaosTabType; label: string }> = [
+      { id: 'chaos_weapon', label: '⚔️瑪雅武' },
+      { id: 'wings', label: '✨翅膀鏈' },
+      { id: 'enhance_high', label: '🔥+10~15' },
+      { id: 'pet', label: '🐾五寵物' },
+      { id: 'ticket', label: '🎫門票' },
+    ];
+    const tabBar = document.createElement('div');
+    tabBar.className = 'mu-chaos-tabs';
+    for (const tab of tabs) {
+      const btn = document.createElement('button');
+      btn.className = `mu-chaos-tab ${this.chaosTab === tab.id ? 'active' : ''}`;
+      btn.textContent = tab.label;
+      btn.addEventListener('click', () => {
+        if (this.chaosForgeState === 'forging') return;
+        this.chaosTab = tab.id;
+        this.render();
+      });
+      tabBar.append(btn);
+    }
+    body.append(tabBar);
+
+    // 4. Tab Content
+    if (this.chaosTab === 'enhance_high') {
+      this.renderChaosHighEnhanceTab(body);
+      return;
+    }
+
+    if (this.chaosTab === 'wings') {
+      const chain = document.createElement('div');
+      chain.className = 'mu-wing-chain-bar';
+      chain.innerHTML = `
+        <span>瑪雅武器</span><span>→</span><span>一代翼</span><span>→</span><span>洛克羽·二代</span><span>→</span><span>神鷹羽·三代</span>
+      `;
+      body.append(chain);
+    }
+
+    const recipes = CHAOS_RECIPES.filter((r) => r.category === this.chaosTab);
+    for (const r of recipes) {
+      const prev = previewChaosRecipe(p, r.id);
+      const outTpl = getItemTemplate(prev.outputTemplateId);
+      const card = document.createElement('div');
+      card.className = 'mu-recipe-card';
+
+      const outputStatLine =
+        outTpl.category === 'wings'
+          ? `增傷 +${outTpl.wingDmgPct}% ｜ 傷害吸收 +${outTpl.wingAbsorbPct}% ｜ 解鎖天空之城`
+          : outTpl.category === 'pet'
+            ? [
+                outTpl.petDmgPct ? `傷害+${outTpl.petDmgPct}%` : '',
+                outTpl.petAbsorbPct ? `吸收${outTpl.petAbsorbPct}%` : '',
+                outTpl.petMoveSpeedBonus ? `移速+${outTpl.petMoveSpeedBonus}` : '',
+                outTpl.petCanFlyIcarus ? '可飛天空之城' : '',
+                '永不損毀',
+              ]
+                .filter(Boolean)
+                .join(' ｜ ')
+            : outTpl.description;
+
+      card.innerHTML = `
+        <div class="mu-section-title">
+          <span>${r.name}</span>
+          <span style="color:#4ade80">公開機率 ${Math.round(prev.publicSuccessRate * 100)}%</span>
+        </div>
+        <div class="mu-list-sub">${r.subtitle}</div>
+        <div style="font-size:11.5px;color:#fef08a">
+          產出（依職業確定）：<strong>${prev.outputName}</strong>
+        </div>
+        <div style="font-size:11px;color:#93c5fd">${outputStatLine}</div>
+        <div class="mu-mat-list">
+          ${prev.materialRows
+            .map(
+              (m) =>
+                `<span class="mu-mat-pill ${m.met ? 'met' : 'miss'}">${m.label} ${m.have}/${m.needed}</span>`
+            )
+            .join('')}
+          <span class="mu-mat-pill ${p.zen >= prev.zenCost ? 'met' : 'miss'}">${prev.zenCost.toLocaleString()} Zen</span>
+        </div>
+        <div class="mu-list-sub" style="color:#fbbf24">${r.failPolicyText}</div>
+      `;
+
+      const craftBtn = document.createElement('button');
+      craftBtn.className = 'mu-btn sm';
+      craftBtn.textContent =
+        this.chaosForgeState === 'forging'
+          ? '⚡ 鍛造動畫進行中...'
+          : prev.canCraft
+            ? `🔥 開始合成（${Math.round(prev.publicSuccessRate * 100)}% · ${prev.zenCost.toLocaleString()} Zen）`
+            : prev.reason ?? '材料不足';
+      craftBtn.disabled = !prev.canCraft || this.chaosForgeState === 'forging';
+      craftBtn.addEventListener('click', () => this.runAnimatedChaosCraft(r.id));
+
+      card.append(craftBtn);
+      body.append(card);
+    }
+  }
+
+  private renderChaosHighEnhanceTab(body: HTMLElement): void {
+    const p = this.world.player;
+    const candidates: Array<{ item: ItemInstance; tag: string }> = [];
+    for (const s of SLOT_LABELS) {
+      const it = p.equipment[s.slot];
+      if (!it) continue;
+      const tpl = getItemTemplate(it.templateId);
+      if (tpl.category === 'weapon' || tpl.category === 'armor' || tpl.category === 'wings') {
+        candidates.push({ item: it, tag: `已裝·${s.label}` });
+      }
+    }
+    for (const it of p.inventory) {
+      const tpl = getItemTemplate(it.templateId);
+      if (tpl.category === 'weapon' || tpl.category === 'armor' || tpl.category === 'wings') {
+        candidates.push({ item: it, tag: '背包' });
+      }
+    }
+
+    const pickSec = document.createElement('div');
+    pickSec.className = 'mu-section';
+    pickSec.innerHTML = `
+      <div class="mu-section-title"><span>選擇 +9 以上裝備進爐強化 (+10～+15)</span></div>
+      <div class="mu-list-sub">維持失敗降 1 階規則（絕不爆裝），幸運屬性額外 +25% 成功率。</div>
+    `;
+    const grid = document.createElement('div');
+    grid.className = 'mu-bag-grid';
+    for (const c of candidates) {
+      const tpl = getItemTemplate(c.item.templateId);
+      const isExc = c.item.excellentAffixes.length > 0;
+      const box = document.createElement('div');
+      box.className = `mu-slot-box ${isExc ? 'excellent' : ''} ${c.item.uid === this.enhanceTargetUid ? 'selected' : ''}`;
+      box.innerHTML = `
+        <span class="mu-slot-enh">+${c.item.enhanceLevel}</span>
+        <span class="mu-slot-tag">${c.tag}</span>
+        <span class="mu-slot-name ${isExc ? 'exc' : ''}">${tpl.name}</span>
+      `;
+      box.addEventListener('click', () => {
+        this.enhanceTargetUid = c.item.uid;
+        this.render();
+      });
+      grid.append(box);
+    }
+    pickSec.append(grid);
+    body.append(pickSec);
+
+    const targetInfo = this.findItemByUid(this.enhanceTargetUid);
+    if (!targetInfo) return;
+    const item = targetInfo.item;
+    const tpl = getItemTemplate(item.templateId);
+    const prev = previewEnhance(p, item);
+
+    const card = document.createElement('div');
+    card.className = 'mu-recipe-card';
+    const jewelReqText = Object.entries(prev.jewelsRequired)
+      .map(([k, v]) => {
+        const names: Record<string, string> = { bless: '祝福', soul: '靈魂', chaos: '瑪雅' };
+        return `${names[k] ?? k} x${v}`;
+      })
+      .join(' + ');
+
+    card.innerHTML = `
+      <div class="mu-section-title">
+        <span>${tpl.name} +${item.enhanceLevel} → +${prev.targetLevel}</span>
+        <span style="color:#4ade80">公開機率 ${Math.round(prev.finalRate * 100)}%</span>
+      </div>
+      <div class="mu-list-sub">
+        基礎 ${Math.round(prev.baseRate * 100)}% ${prev.luckBonus > 0 ? `+ 幸運 ${Math.round(prev.luckBonus * 100)}%` : '（無幸運）'} ｜ 材料：${jewelReqText || '已滿級'} ｜ 費用：${prev.zenCost.toLocaleString()} Zen
+      </div>
+      <div class="mu-list-sub" style="color:#fbbf24">${prev.failPenaltyText}</div>
+    `;
+
+    const btn = document.createElement('button');
+    btn.className = 'mu-btn sm';
+    btn.textContent =
+      this.chaosForgeState === 'forging'
+        ? '⚡ 強化鍛造中...'
+        : prev.canEnhance
+          ? `🔥 進爐強化 (+${item.enhanceLevel} → +${prev.targetLevel})`
+          : prev.reason ?? '無法強化';
+    btn.disabled = !prev.canEnhance || this.chaosForgeState === 'forging';
+    btn.addEventListener('click', () => {
+      if (this.chaosForgeState === 'forging') return;
+      this.chaosForgeState = 'forging';
+      this.chaosForgeMessage = `正在為「${tpl.name}」注入瑪雅能量強化至 +${prev.targetLevel}...`;
+      this.render();
+      window.setTimeout(() => {
+        const res = executeEnhance(p, item);
+        this.chaosForgeState = res.success ? 'success' : 'fail';
+        this.chaosForgeMessage = res.message;
+        this.world.recomputeStats();
+        this.world.triggerChaosForgeVfx(res.success);
+        this.world.markDirty();
+        this.cb.onToast(res.message, res.success ? 'gold' : 'danger');
+        this.cb.onRefresh();
+        if (this.activeModal === 'chaos_goblin') this.render();
+      }, 650);
+    });
+    card.append(btn);
+    body.append(card);
+  }
+
+  private runAnimatedChaosCraft(recipeId: string): void {
+    if (this.chaosForgeState === 'forging') return;
+    const p = this.world.player;
+    const prev = previewChaosRecipe(p, recipeId);
+    if (!prev.canCraft) {
+      this.cb.onToast(prev.reason ?? '無法合成', 'danger');
+      return;
+    }
+
+    this.chaosForgeState = 'forging';
+    this.chaosForgeMessage = `瑪雅爐運轉中：正在鍛造【${prev.outputName}】（公開機率 ${Math.round(prev.publicSuccessRate * 100)}%）...`;
+    this.render();
+
+    window.setTimeout(() => {
+      const res = executeChaosRecipe(p, recipeId);
+      this.chaosForgeState = res.success ? 'success' : 'fail';
+      this.chaosForgeMessage = res.message;
+      this.world.recomputeStats();
+      this.world.triggerChaosForgeVfx(res.success);
+      this.world.markDirty();
+      this.cb.onToast(res.message, res.success ? 'gold' : 'danger');
+      this.cb.onRefresh();
+      if (this.activeModal === 'chaos_goblin') this.render();
+    }, 650);
+  }
+
+  private buildMasterTreeWidget(): HTMLElement {
+    const p = this.world.player;
+    const mb = p.masterBranches ?? { defense: 0, skill: 0, attack: 0 };
+    const wrap = document.createElement('div');
+    wrap.style.display = 'flex';
+    wrap.style.flexDirection = 'column';
+    wrap.style.gap = '6px';
+    wrap.innerHTML = `
+      <div class="mu-section-title">
+        <span>👑 三轉大師技能樹 (Lv.${p.masterLevel})</span>
+        <span style="color:#c084fc">可用大師點：${p.masterPoints}</span>
+      </div>
+    `;
+    const grid = document.createElement('div');
+    grid.className = 'mu-master-grid';
+    const branches: Array<{ key: 'defense' | 'skill' | 'attack'; title: string; effect: string }> = [
+      { key: 'defense', title: '🛡️ 防禦分支', effect: '每點 防+4% / 血+3%' },
+      { key: 'skill', title: '✨ 技能分支', effect: '每點 暴+2% / 卓+1.5%' },
+      { key: 'attack', title: '⚔️ 攻擊分支', effect: '每點 攻+4%' },
+    ];
+    for (const b of branches) {
+      const card = document.createElement('div');
+      card.className = 'mu-master-card';
+      card.innerHTML = `
+        <strong>${b.title}</strong>
+        <span style="color:#fde047;font-size:13px;font-weight:800">Lv.${mb[b.key]}</span>
+        <span class="mu-list-sub">${b.effect}</span>
+      `;
+      const btn = document.createElement('button');
+      btn.className = 'mu-btn sm';
+      btn.textContent = '+1 點';
+      btn.disabled = p.masterPoints <= 0;
+      btn.addEventListener('click', () => {
+        if (allocateMasterBranch(p, b.key)) {
+          this.world.recomputeStats();
+          this.world.markDirty();
+          this.cb.onToast(`大師天賦「${b.title}」提升至 Lv.${p.masterBranches![b.key]}！`, 'gold');
+          this.render();
+        }
+      });
+      card.append(btn);
+      grid.append(card);
+    }
+    wrap.append(grid);
+    return wrap;
+  }
+
   private renderTeleport(body: HTMLElement): void {
     const p = this.world.player;
-    const hasWings = hasEquippedWings(p);
+    const canFly = canFlyToIcarus(p);
+    const petTpl = getEquippedPetTemplate(p);
     const sec = document.createElement('div');
     sec.className = 'mu-section';
     sec.innerHTML = `
@@ -718,13 +1188,19 @@ export class PanelManager {
       const isHere = p.mapId === mapId;
       const row = document.createElement('div');
       row.className = 'mu-list-row';
+      const flyTag = m.requiresWings
+        ? canFly
+          ? p.equipment.wings
+            ? ' · ✓ 已裝備翅膀可飛行'
+            : ` · ✓ 騎乘${petTpl?.name ?? '恐龍獸'}可飛行`
+          : ' · ✕ 需裝備翅膀或恐龍獸'
+        : '';
       row.innerHTML = `
         <div class="mu-list-info">
           <strong>${m.name} ${isHere ? '(目前所在)' : ''}</strong>
           <span class="mu-list-sub">${m.subtitle}</span>
           <span class="mu-list-sub">
-            傳送門檻：Lv.${m.warpReqLevel} · 費用：${m.warpCost.toLocaleString()} Zen
-            ${m.requiresWings ? (hasWings ? ' · ✓ 已裝備翅膀' : ' · ✕ 需裝備翅膀') : ''}
+            傳送門檻：Lv.${m.warpReqLevel} · 費用：${m.warpCost.toLocaleString()} Zen${flyTag}
           </span>
         </div>
       `;
@@ -896,10 +1372,13 @@ export class PanelManager {
     const sec = document.createElement('div');
     sec.className = 'mu-section';
     sec.innerHTML = `
-      <div class="mu-section-title"><span>目前職業：${getClassDisplayName(p.classId, p.jobTier)} (Lv.${p.level})</span></div>
+      <div class="mu-section-title">
+        <span>目前職業：${getClassDisplayName(p.classId, p.jobTier)} (Lv.${p.level})</span>
+        ${status.tokensRequired > 0 ? `<span style="color:#fde047">信物 ${status.tokensHave}/${status.tokensRequired}</span>` : ''}
+      </div>
       <div style="font-size:13px;line-height:1.5">${status.summary}</div>
       <div class="mu-list-sub">
-        轉職規則：劍士/法師/弓箭手於 Lv.150 二轉、Lv.400 三轉大師；魔劍士/聖導師無二轉，Lv.400 直接三轉大師。
+        轉職規則：劍士/法師/弓箭手於 Lv.150 二轉（贈 +20 屬性點與二轉專屬奧義書）、Lv.400 三轉大師（贈 +40 屬性點與三分支大師技能樹）；魔劍士/聖導師無二轉，Lv.400 直接三轉大師。
       </div>
     `;
 
@@ -908,7 +1387,7 @@ export class PanelManager {
     if (status.canAccept) {
       const btn = document.createElement('button');
       btn.className = 'mu-btn';
-      btn.textContent = `接取轉職任務（目標：${status.targetName}）`;
+      btn.textContent = `📜 接取轉職任務（目標：${status.targetName}）`;
       btn.addEventListener('click', () => {
         const res = acceptClassChangeQuest(p);
         this.world.markDirty();
@@ -923,14 +1402,21 @@ export class PanelManager {
       btn.textContent = `✨ 交付信物完成轉職（晉升 ${status.targetName}）`;
       btn.addEventListener('click', () => {
         const res = completeClassChangeQuest(p);
-        this.world.recomputeStats();
-        this.world.markDirty();
+        if (res.ok) {
+          this.world.recomputeStats();
+          this.world.triggerChaosForgeVfx(true);
+          this.world.markDirty();
+          this.cb.onRefresh();
+        }
         this.cb.onToast(res.message, res.ok ? 'gold' : 'danger');
         this.render();
       });
       actions.append(btn);
     }
     sec.append(actions);
+    if (p.jobTier >= 2) {
+      sec.append(this.buildMasterTreeWidget());
+    }
     body.append(sec);
   }
 

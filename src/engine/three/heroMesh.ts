@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { CLASSES } from '../../data/classes';
 import { getGlowTier } from '../../data/enhancement';
 import { getItemTemplate } from '../../data/items';
-import type { ClassId, NpcDef, PlayerSaveData } from '../../types/game';
+import type { ClassId, NpcDef, PetKind, PlayerSaveData } from '../../types/game';
+import { createPetRig, type PetRig3D } from './petMesh';
 import {
   getForgedArmorTextures,
   getGlowSpriteTexture,
@@ -27,7 +28,11 @@ export class HeroRig {
   private readonly auraGroup = new THREE.Group();
   private readonly auraRings: THREE.Mesh[] = [];
   private readonly auraMotes: THREE.Sprite[] = [];
-  private readonly petGroup = new THREE.Group();
+  private readonly petSlotGroup = new THREE.Group();
+  private activePetRig: PetRig3D | null = null;
+  private activePetKind: PetKind | null = null;
+  private activeWingGen: 0 | 1 | 2 | 3 = 0;
+  private wingHaloRing: THREE.Mesh | null = null;
   private readonly heroLight = new THREE.PointLight(0xffd27a, 0, 8.5, 1.6);
 
   private armorMat: THREE.MeshStandardMaterial;
@@ -264,12 +269,11 @@ export class HeroRig {
     buildArm(this.leftArm, -1, this.shieldSocket);
     buildArm(this.rightArm, 1, this.weaponSocket);
 
-    // === 3D SCULPTED LUMINOUS WINGS ===
+    // === 3D SCULPTED LUMINOUS WINGS (Rebuilt dynamically per Gen 1 / Gen 2 / Gen 3!) ===
     this.wingsGroup.position.set(0, 0.44, -0.22);
     this.torsoGroup.add(this.wingsGroup);
     this.wingsGroup.add(this.leftWingPivot, this.rightWingPivot);
-    this.buildWingGeometry(this.leftWingPivot, -1);
-    this.buildWingGeometry(this.rightWingPivot, 1);
+    this.rebuildWingGeometry(1);
 
     // === +7..+15 AURA RINGS, FLOOR RUNE & ORBITING MOTES ===
     const runeGeo = new THREE.PlaneGeometry(2.3, 2.3);
@@ -343,61 +347,114 @@ export class HeroRig {
     this.heroLight.position.set(0, 1.5, 0.3);
     this.group.add(this.heroLight);
 
-    // Floating Guardian Angel pet rig
-    this.buildPetMesh();
-    this.petGroup.visible = false;
-    this.group.add(this.petGroup);
+    // 5-Pet / Mount 3D rig host (Angel, Imp, Uniria, Dinorant, Fenrir)
+    this.group.add(this.petSlotGroup);
   }
 
-  private buildWingGeometry(pivot: THREE.Group, side: -1 | 1): void {
-    // Upper primary wing blade + lower secondary plume + metallic wing bone strut
-    const bone = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.04, 1.15, 6), this.trimMat);
-    bone.position.set(side * 0.45, 0.28, -0.06);
+  private rebuildWingGeometry(gen: 1 | 2 | 3): void {
+    if (this.activeWingGen === gen) return;
+    this.activeWingGen = gen;
+    this.leftWingPivot.clear();
+    this.rightWingPivot.clear();
+    if (this.wingHaloRing) {
+      this.wingsGroup.remove(this.wingHaloRing);
+      this.wingHaloRing = null;
+    }
+
+    this.buildWingSide(this.leftWingPivot, -1, gen);
+    this.buildWingSide(this.rightWingPivot, 1, gen);
+
+    if (gen === 3) {
+      // Sovereign Gen-3 Sacred Energy Halo Ring behind back!
+      const halo = new THREE.Mesh(
+        new THREE.TorusGeometry(0.95, 0.032, 6, 32),
+        new THREE.MeshBasicMaterial({
+          color: 0xfef08a,
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      halo.position.set(0, 0.38, -0.18);
+      this.wingsGroup.add(halo);
+      this.wingHaloRing = halo;
+    }
+  }
+
+  private buildWingSide(pivot: THREE.Group, side: -1 | 1, gen: 1 | 2 | 3): void {
+    const boneLen = gen === 3 ? 1.55 : gen === 2 ? 1.32 : 1.08;
+    const bone = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.044, boneLen, 6), this.trimMat);
+    bone.position.set(side * (boneLen * 0.42), 0.32, -0.06);
     bone.rotation.z = -side * 1.05;
     pivot.add(bone);
 
-    const upperPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.45, 1.15), this.wingMat);
-    upperPlane.position.set(side * 0.74, 0.34, -0.08);
+    // Primary upper feathered wing blade
+    const w1 = gen === 3 ? 1.85 : gen === 2 ? 1.62 : 1.35;
+    const h1 = gen === 3 ? 1.45 : gen === 2 ? 1.25 : 1.05;
+    const upperPlane = new THREE.Mesh(new THREE.PlaneGeometry(w1, h1), this.wingMat);
+    upperPlane.position.set(side * (w1 * 0.52), 0.38, -0.08);
     upperPlane.scale.x = side;
     upperPlane.rotation.y = -side * 0.32;
     pivot.add(upperPlane);
 
-    const glowLayer = new THREE.Mesh(new THREE.PlaneGeometry(1.55, 1.25), this.wingGlowMat);
-    glowLayer.position.set(side * 0.78, 0.36, -0.10);
+    const glowLayer = new THREE.Mesh(new THREE.PlaneGeometry(w1 * 1.08, h1 * 1.08), this.wingGlowMat);
+    glowLayer.position.set(side * (w1 * 0.55), 0.40, -0.10);
     glowLayer.scale.x = side;
     glowLayer.rotation.y = -side * 0.32;
     pivot.add(glowLayer);
 
-    const lowerPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 0.75), this.wingMat);
-    lowerPlane.position.set(side * 0.52, -0.16, -0.06);
+    // Secondary lower plume (Gen 1/2/3)
+    const lowerPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(w1 * 0.72, h1 * 0.65),
+      this.wingMat
+    );
+    lowerPlane.position.set(side * (w1 * 0.36), -0.18, -0.06);
     lowerPlane.scale.x = side;
-    lowerPlane.rotation.z = -side * 0.42;
+    lowerPlane.rotation.z = -side * 0.44;
     lowerPlane.rotation.y = -side * 0.25;
     pivot.add(lowerPlane);
-  }
 
-  private buildPetMesh(): void {
-    const core = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.15, 1),
-      new THREE.MeshStandardMaterial({
-        color: 0xfef08a,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 1.4,
-        roughness: 0.2,
-      })
-    );
-    const halo = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: getGlowSpriteTexture(),
-        color: 0xfde047,
-        blending: THREE.AdditiveBlending,
-        transparent: true,
-        opacity: 0.85,
-        depthWrite: false,
-      })
-    );
-    halo.scale.set(0.75, 0.75, 1);
-    this.petGroup.add(core, halo);
+    // Gen 2+: Swept mid-tier luminous fan + gilded wing-tip crystal
+    if (gen >= 2) {
+      const midPlane = new THREE.Mesh(new THREE.PlaneGeometry(w1 * 0.88, h1 * 0.72), this.wingGlowMat);
+      midPlane.position.set(side * (w1 * 0.62), 0.12, -0.12);
+      midPlane.scale.x = side;
+      midPlane.rotation.z = -side * 0.22;
+      midPlane.rotation.y = -side * 0.42;
+      pivot.add(midPlane);
+
+      const tipGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), this.weaponGlowMat);
+      tipGem.position.set(side * (w1 * 0.88), 0.68, -0.14);
+      pivot.add(tipGem);
+    }
+
+    // Gen 3: Sovereign arching upper crown plume + glowing radiant tip sprites!
+    if (gen === 3) {
+      const crownPlane = new THREE.Mesh(new THREE.PlaneGeometry(w1 * 0.95, h1 * 0.78), this.wingGlowMat);
+      crownPlane.position.set(side * (w1 * 0.68), 0.82, -0.14);
+      crownPlane.scale.x = side;
+      crownPlane.rotation.z = side * 0.28;
+      crownPlane.rotation.y = -side * 0.36;
+      pivot.add(crownPlane);
+
+      const glowTex = getGlowSpriteTexture();
+      for (let s = 0; s < 2; s++) {
+        const sp = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: glowTex,
+            color: 0xfef08a,
+            transparent: true,
+            opacity: 0.88,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        sp.position.set(side * (1.1 + s * 0.55), 0.85 - s * 0.35, -0.16);
+        sp.scale.set(0.55, 0.55, 1);
+        pivot.add(sp);
+      }
+    }
   }
 
   private rebuildWeaponMesh(classId: ClassId): void {
@@ -504,7 +561,7 @@ export class HeroRig {
       weapon?.templateId ?? '',
       wings?.templateId ?? '',
       shield?.templateId ?? '',
-      Boolean(player.equipment.pet),
+      player.equipment.pet?.templateId ?? '',
       maxEnh,
       weapon?.enhanceLevel ?? 0,
       wings?.enhanceLevel ?? 0,
@@ -564,15 +621,21 @@ export class HeroRig {
     this.rebuildWeaponMesh(player.classId);
     this.rebuildShieldMesh(Boolean(shieldTpl), shieldTpl?.color ?? '#64748b', shieldTpl?.accentColor ?? '#e2e8f0');
 
-    // Wings visual scale & glow by tier (Gen 1 / 2 / 3)
+    // Wings visual geometry, splendor & glow by Generation (Gen 1 / Gen 2 / Gen 3)
     if (wingsTpl) {
+      const gen: 1 | 2 | 3 = wingsTpl.wingGen ?? (wingsTpl.tier >= 7 ? 3 : wingsTpl.tier >= 5 ? 2 : 1);
+      this.rebuildWingGeometry(gen);
       this.wingsGroup.visible = true;
-      const scale = wingsTpl.tier >= 7 ? 1.35 : wingsTpl.tier >= 5 ? 1.15 : 0.96;
+      const scale = gen === 3 ? 1.18 : gen === 2 ? 1.08 : 0.96;
       this.wingsGroup.scale.setScalar(scale);
       this.wingMat.color.set(wingsTpl.color);
       this.wingMat.emissive.set(wingsTpl.color);
-      this.wingMat.emissiveIntensity = 0.65 + (wings?.enhanceLevel ?? 0) * 0.08;
+      this.wingMat.emissiveIntensity = (gen === 3 ? 0.95 : gen === 2 ? 0.78 : 0.62) + (wings?.enhanceLevel ?? 0) * 0.08;
       this.wingGlowMat.color.set(wingsTpl.accentColor);
+      this.wingGlowMat.opacity = gen === 3 ? 0.75 : gen === 2 ? 0.62 : 0.48;
+      if (this.wingHaloRing) {
+        (this.wingHaloRing.material as THREE.MeshBasicMaterial).color.set(wingsTpl.accentColor);
+      }
     } else {
       this.wingsGroup.visible = false;
     }
@@ -602,7 +665,18 @@ export class HeroRig {
     this.heroLight.color.set(glow.auraColor === 'transparent' ? '#ffd27a' : glow.auraColor);
     this.heroLight.intensity = glow.intensity >= 0.7 ? glow.intensity * 3.8 : 0.65;
 
-    this.petGroup.visible = Boolean(player.equipment.pet);
+    // Sync 5-Pet / Mount 3D Model
+    const petTpl = player.equipment.pet ? getItemTemplate(player.equipment.pet.templateId) : null;
+    const desiredPetKind = petTpl?.petKind ?? null;
+    if (desiredPetKind !== this.activePetKind) {
+      this.petSlotGroup.clear();
+      this.activePetRig = null;
+      this.activePetKind = desiredPetKind;
+      if (desiredPetKind) {
+        this.activePetRig = createPetRig(desiredPetKind);
+        this.petSlotGroup.add(this.activePetRig.group);
+      }
+    }
   }
 
   animate(
@@ -611,7 +685,8 @@ export class HeroRig {
     animPhase: number,
     attackAnim: number,
     hitFlash: number,
-    hasBuffs: boolean
+    hasBuffs: boolean,
+    isInIcarus = false
   ): void {
     // Controlled crimson hit-flash (restores cleanly to metallic armor emissive immediately!)
     if (hitFlash > 0) {
@@ -622,9 +697,43 @@ export class HeroRig {
       this.armorMat.emissiveIntensity = this.baseArmorEmissiveInt;
     }
 
-    // Idle breathing vs dynamic run stride
-    if (isMoving) {
+    const isMounted = this.activePetRig?.mode === 'mount';
+    const isFlyingWithWings = this.wingsGroup.visible && !isMounted && (isInIcarus || isMoving);
+
+    // 1. Posture & Leg/Torso Animation: Mounted vs Flying vs Ground Stride
+    if (isMounted && this.activePetRig) {
+      const isDinoHover = this.activePetRig.kind === 'dinorant' && isInIcarus;
+      const mountBounce = isDinoHover
+        ? 0.38 + Math.sin(t * 4.2) * 0.14
+        : isMoving
+          ? Math.abs(Math.cos(animPhase * 1.2)) * 0.12
+          : Math.sin(t * 3.0) * 0.03;
+      this.bodyPivot.position.y = this.activePetRig.riderHeight + mountBounce;
+      this.leftLeg.rotation.x = -0.58;
+      this.rightLeg.rotation.x = -0.58;
+      this.leftLeg.rotation.z = 0.28;
+      this.rightLeg.rotation.z = -0.28;
+      this.leftArm.rotation.x = -0.45;
+      this.rightArm.rotation.x = -0.35;
+      this.torsoGroup.rotation.x = isMoving ? 0.16 : 0.04;
+      this.torsoGroup.rotation.y = Math.sin(t * 2.2) * 0.05;
+    } else if (isFlyingWithWings) {
+      // Authentic MU Flying Hover Posture! (Dramatic high hover in Icarus, sleek glide on land)
+      const baseHover = isInIcarus ? 0.56 : 0.22;
+      const floatWave = Math.sin(t * (isInIcarus ? 3.8 : 5.2)) * (isInIcarus ? 0.14 : 0.07);
+      this.bodyPivot.position.y = baseHover + floatWave;
+      this.leftLeg.rotation.z = 0;
+      this.rightLeg.rotation.z = 0;
+      this.leftLeg.rotation.x = isMoving ? 0.42 : 0.18 + Math.sin(t * 3.2) * 0.08;
+      this.rightLeg.rotation.x = isMoving ? 0.28 : 0.10 - Math.sin(t * 3.2) * 0.08;
+      this.leftArm.rotation.x = isMoving ? 0.22 : Math.sin(t * 3.0) * 0.08;
+      this.rightArm.rotation.x = -0.24 - Math.sin(t * 3.0) * 0.08;
+      this.torsoGroup.rotation.x = isMoving ? 0.24 : 0.08;
+      this.torsoGroup.rotation.y = Math.sin(t * 1.8) * 0.06;
+    } else if (isMoving) {
       const stride = Math.sin(animPhase);
+      this.leftLeg.rotation.z = 0;
+      this.rightLeg.rotation.z = 0;
       this.leftLeg.rotation.x = stride * 0.72;
       this.rightLeg.rotation.x = -stride * 0.72;
       this.leftArm.rotation.x = -stride * 0.52;
@@ -634,6 +743,8 @@ export class HeroRig {
       this.torsoGroup.rotation.y = Math.sin(animPhase) * 0.1;
     } else {
       const breathe = Math.sin(t * 3.0);
+      this.leftLeg.rotation.z = 0;
+      this.rightLeg.rotation.z = 0;
       this.leftLeg.rotation.x = 0;
       this.rightLeg.rotation.x = 0;
       this.leftArm.rotation.x = breathe * 0.06;
@@ -654,11 +765,16 @@ export class HeroRig {
       this.rightArm.rotation.z = 0;
     }
 
-    // Wing flap animation
+    // Wing flap animation (stronger majestic flaps in flight & higher wing generations)
     if (this.wingsGroup.visible) {
-      const flap = Math.sin(t * (isMoving ? 7.5 : 4.2)) * 0.24;
-      this.leftWingPivot.rotation.y = 0.22 + flap;
-      this.rightWingPivot.rotation.y = -0.22 - flap;
+      const flapSpeed = isInIcarus ? 6.8 : isMoving ? 7.8 : 4.2;
+      const flapAmp = this.activeWingGen === 3 ? 0.32 : this.activeWingGen === 2 ? 0.28 : 0.22;
+      const flap = Math.sin(t * flapSpeed) * flapAmp;
+      this.leftWingPivot.rotation.y = 0.24 + flap;
+      this.rightWingPivot.rotation.y = -0.24 - flap;
+      if (this.wingHaloRing) {
+        this.wingHaloRing.rotation.z = t * 1.6;
+      }
     }
 
     // Aura rings, floor rune & orbiting sparks
@@ -686,12 +802,9 @@ export class HeroRig {
       );
     }
 
-    if (this.petGroup.visible) {
-      this.petGroup.position.set(
-        -0.85 + Math.cos(t * 2.6) * 0.15,
-        1.95 + Math.sin(t * 4.0) * 0.16,
-        -0.1 + Math.sin(t * 2.6) * 0.15
-      );
+    // Animate active 3D Pet / Mount
+    if (this.activePetRig) {
+      this.activePetRig.animate(t, isMoving, animPhase, isInIcarus);
     }
   }
 }
@@ -801,16 +914,21 @@ export function createNpcRig(npc: NpcDef): THREE.Group {
     const hammerHead = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.20, 0.36), trimMat);
     hammerHead.position.set(0.44, 1.48, 0.56);
     g.add(beard, handle, hammerHead);
-  } else if (npc.role === 'goblin_preview') {
-    // Chaos Goblin artisan: ornate gilded helm + glowing Chaos Forge crystal
+  } else if (npc.role === 'goblin_preview' || npc.role === 'chaos_goblin') {
+    // Chaos Goblin artisan: ornate gilded helm + glowing Chaos Forge crystal + pedestal
     const helm = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.36, 6), trimMat);
     helm.position.y = 2.04;
     const forgeOrb = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(0.20, 0),
-      new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0xf97316, emissiveIntensity: 1.1 })
+      new THREE.DodecahedronGeometry(0.24, 0),
+      new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0xf97316, emissiveIntensity: 1.35 })
     );
-    forgeOrb.position.set(0.42, 1.12, 0.22);
-    g.add(helm, forgeOrb);
+    forgeOrb.position.set(0.42, 1.16, 0.24);
+    const chaosCauldron = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.36, 0.24, 0.55, 8),
+      new THREE.MeshStandardMaterial({ color: 0x3b0764, emissive: 0x9333ea, emissiveIntensity: 0.65, metalness: 0.75, roughness: 0.25 })
+    );
+    chaosCauldron.position.set(-0.68, 0.28, 0.32);
+    g.add(helm, forgeOrb, chaosCauldron);
   } else {
     // Merchant / Sea Priest: hooded cowl + glowing lantern
     const hood = new THREE.Mesh(

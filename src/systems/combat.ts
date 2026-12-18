@@ -54,10 +54,10 @@ export function computePlayerAttackDamage(
 
   const mitigated = Math.max(rawAtk * 0.22, rawAtk - monster.defense * 0.45);
   const withSkill = mitigated * Math.max(0.5, skill.dmgMultiplier);
-  const withWings = withSkill * (1 + stats.wingDmgBonus);
+  const withBonuses = withSkill * (1 + stats.wingDmgBonus + stats.petDmgBonus);
 
   return {
-    amount: Math.max(1, Math.round(withWings)),
+    amount: Math.max(1, Math.round(withBonuses)),
     kind,
   };
 }

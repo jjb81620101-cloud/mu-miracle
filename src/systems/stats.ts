@@ -113,6 +113,19 @@ export function hasEquippedWings(player: PlayerSaveData): boolean {
   return Boolean(player.equipment.wings);
 }
 
+export function getEquippedPetTemplate(player: PlayerSaveData): ItemTemplate | null {
+  const pet = player.equipment.pet;
+  if (!pet) return null;
+  return getItemTemplate(pet.templateId);
+}
+
+/** True when player has any Wings OR a flying mount (Dinorant) equipped */
+export function canFlyToIcarus(player: PlayerSaveData): boolean {
+  if (hasEquippedWings(player)) return true;
+  const petTpl = getEquippedPetTemplate(player);
+  return Boolean(petTpl?.petCanFlyIcarus);
+}
+
 export function computeDerivedStats(
   player: PlayerSaveData,
   activeBuffs: ActiveBuff[] = []
@@ -212,6 +225,9 @@ export function computeDerivedStats(
   let zenBonusRatio = 0;
   let wingDmgBonus = 0;
   let wingDmgAbsorb = 0;
+  let petDmgBonus = 0;
+  let petDmgAbsorb = 0;
+  let petMoveSpeedBonus = 0;
   let magicStaffPct = 0;
 
   const setCounts: Record<string, { name: string; count: number }> = {};
@@ -236,6 +252,15 @@ export function computeDerivedStats(
     }
     if (tpl.wingAbsorbPct) {
       wingDmgAbsorb += (tpl.wingAbsorbPct + item.enhanceLevel * 1.5) / 100;
+    }
+    if (tpl.petDmgPct) {
+      petDmgBonus += tpl.petDmgPct / 100;
+    }
+    if (tpl.petAbsorbPct) {
+      petDmgAbsorb += tpl.petAbsorbPct / 100;
+    }
+    if (tpl.petMoveSpeedBonus) {
+      petMoveSpeedBonus += tpl.petMoveSpeedBonus;
     }
 
     if (tpl.setId && tpl.setName) {
@@ -306,6 +331,22 @@ export function computeDerivedStats(
     }
   }
 
+  // Apply 3rd Master skill-tree branch bonuses (defense / skill / attack)
+  if (player.masterBranches) {
+    const mb = player.masterBranches;
+    if (mb.defense > 0) {
+      defense = Math.round(defense * (1 + mb.defense * 0.04));
+      hpPctBonus += mb.defense * 0.03;
+    }
+    if (mb.skill > 0) {
+      critRate += mb.skill * 0.02;
+      excRate += mb.skill * 0.015;
+    }
+    if (mb.attack > 0) {
+      atkPctBonus += mb.attack * 0.04;
+    }
+  }
+
   // Apply staff magic % and flat +lvl/20 and % attack bonuses
   magicAtkMin = Math.round((magicAtkMin * (1 + magicStaffPct / 100) + atkFlatFromLvl) * (1 + atkPctBonus));
   magicAtkMax = Math.round((magicAtkMax * (1 + magicStaffPct / 100) + atkFlatFromLvl) * (1 + atkPctBonus));
@@ -343,7 +384,11 @@ export function computeDerivedStats(
   defenseRate = Math.round(defenseRate * (1 + defRatePct));
 
   const attackSpeed = Math.min(2.6, Math.max(0.85, 0.85 + speedRating * 0.015));
-  const moveSpeed = 165 + (hasEquippedWings(player) ? 34 : 0) + Math.min(30, agi * 0.08);
+  const moveSpeed =
+    165 +
+    (hasEquippedWings(player) ? 34 : 0) +
+    petMoveSpeedBonus +
+    Math.min(30, agi * 0.08);
 
   return {
     maxHp,
@@ -358,13 +403,17 @@ export function computeDerivedStats(
     moveSpeed,
     critRate: Math.min(0.75, critRate),
     excRate: Math.min(0.75, excRate),
-    damageReduction: Math.min(0.72, damageReduction + wingDmgAbsorb * 0.65),
+    damageReduction: Math.min(0.75, damageReduction + wingDmgAbsorb * 0.65 + petDmgAbsorb),
     damageReflect: Math.min(0.5, damageReflect),
     hpOnKillRatio: Math.min(0.5, hpOnKillRatio),
     mpOnKillRatio: Math.min(0.5, mpOnKillRatio),
     zenBonusRatio,
     wingDmgBonus,
     wingDmgAbsorb,
+    petDmgBonus,
+    petDmgAbsorb,
+    petMoveSpeedBonus,
+    canFlyIcarus: canFlyToIcarus(player),
     setBonusDesc,
   };
 }

@@ -1,5 +1,10 @@
+import { CLASSES } from '../data/classes';
 import { ARMOR_EXC_IDS, WEAPON_EXC_IDS } from '../data/excellent';
-import { getItemTemplate, getLootPoolForLevel } from '../data/items';
+import {
+  getItemTemplate,
+  getLootPoolForLevel,
+  getSkillBookTemplatesForClass,
+} from '../data/items';
 import type {
   ClassId,
   ExcellentAffixId,
@@ -91,6 +96,9 @@ export interface GroundDropSpec {
 export function getDropBeamVisual(item: ItemInstance): { color: string; strength: number } {
   const tpl = getItemTemplate(item.templateId);
   if (tpl.category === 'quest') return { color: '#f59e0b', strength: 2.2 };
+  if (tpl.category === 'material') return { color: '#38bdf8', strength: 2.2 };
+  if (tpl.category === 'skillbook') return { color: '#06b6d4', strength: 2.0 };
+  if (tpl.category === 'ticket') return { color: '#c084fc', strength: 1.8 };
   if (tpl.category === 'jewel') return { color: '#e879f9', strength: 2.0 };
   if (item.excellentAffixes.length > 0) return { color: '#22c55e', strength: 2.2 };
   if (item.enhanceLevel >= 3 || item.hasLuck) return { color: '#38bdf8', strength: 1.3 };
@@ -126,13 +134,18 @@ export function rollMonsterDrops(
     label: `${finalZen.toLocaleString()} Zen`,
   });
 
-  // 2. Quest token drop (simplified job change quest)
-  if (
-    player.classChange.questStage === 'job2_active' &&
-    player.classChange.tokenCount < player.classChange.requiredTokens &&
-    monster.level >= 25 &&
-    rng() < (monster.isBoss ? 0.85 : 0.35)
-  ) {
+  // 2. Quest token drop (simplified Lv.150 2nd job & Lv.400 3rd Master token drop)
+  const clsDef = CLASSES[player.classId];
+  const needsJob2Token =
+    (player.classChange.questStage === 'job2_active' ||
+      (player.level >= 150 && player.jobTier === 0 && clsDef.hasSecondJob)) &&
+    player.classChange.tokenCount < 3;
+  const needsJob3Token =
+    (player.classChange.questStage === 'job3_active' ||
+      (player.level >= 400 && player.jobTier < 2)) &&
+    player.classChange.tokenCount < 5;
+
+  if (needsJob2Token && monster.level >= 25 && rng() < (monster.isBoss ? 0.9 : 0.4)) {
     const token = createItemInstance('token_job2');
     drops.push({
       item: token,
@@ -140,12 +153,7 @@ export function rollMonsterDrops(
       beamStrength: 2.2,
       label: '帝王之書殘頁',
     });
-  } else if (
-    player.classChange.questStage === 'job3_active' &&
-    player.classChange.tokenCount < player.classChange.requiredTokens &&
-    monster.level >= 80 &&
-    rng() < (monster.isBoss ? 0.85 : 0.32)
-  ) {
+  } else if (needsJob3Token && monster.level >= 80 && rng() < (monster.isBoss ? 0.9 : 0.35)) {
     const token = createItemInstance('token_job3');
     drops.push({
       item: token,
@@ -153,6 +161,47 @@ export function rollMonsterDrops(
       beamStrength: 2.4,
       label: '天魔神魂結晶',
     });
+  }
+
+  // 2.5. Wing Synthesis Feathers (Loch's Feather Lv.50+, Condor's Feather Lv.100+)
+  if (monster.level >= 100 && rng() < (monster.isBoss ? 0.45 : 0.06)) {
+    const feather = createItemInstance('mat_condor_feather');
+    drops.push({
+      item: feather,
+      beamColor: '#f59e0b',
+      beamStrength: 2.3,
+      label: '神鷹之羽',
+    });
+  } else if (monster.level >= 50 && rng() < (monster.isBoss ? 0.45 : 0.08)) {
+    const feather = createItemInstance('mat_loch_feather');
+    drops.push({
+      item: feather,
+      beamColor: '#38bdf8',
+      beamStrength: 2.2,
+      label: '洛克之羽',
+    });
+  }
+
+  // 2.6. Class Skill Book Drops (generous mobile pace, strongly prefers unlearned class books)
+  const bookChance = monster.isBoss ? 0.55 : 0.14;
+  if (rng() < bookChance) {
+    const classBooks = getSkillBookTemplatesForClass(player.classId).filter(
+      (b) => b.req.level <= Math.max(25, monster.level + 25)
+    );
+    if (classBooks.length > 0) {
+      const unlearned = classBooks.filter(
+        (b) => b.teachesSkillId && !player.learnedSkills.includes(b.teachesSkillId)
+      );
+      const pickList = unlearned.length > 0 ? unlearned : classBooks;
+      const chosenBook = pickList[Math.floor(rng() * pickList.length)];
+      const bookItem = createItemInstance(chosenBook.id);
+      drops.push({
+        item: bookItem,
+        beamColor: '#06b6d4',
+        beamStrength: 2.0,
+        label: `📖 ${chosenBook.name}`,
+      });
+    }
   }
 
   // 3. Potion drop (22%)
@@ -251,7 +300,12 @@ export function getMaxInventorySlots(storagePagesUnlocked: number): number {
 export function addItemToInventory(player: PlayerSaveData, item: ItemInstance): boolean {
   const tpl = getItemTemplate(item.templateId);
   const stackable =
-    tpl.category === 'jewel' || tpl.category === 'potion' || tpl.category === 'quest';
+    tpl.category === 'jewel' ||
+    tpl.category === 'potion' ||
+    tpl.category === 'quest' ||
+    tpl.category === 'material' ||
+    tpl.category === 'skillbook' ||
+    tpl.category === 'ticket';
 
   if (stackable) {
     const existing = player.inventory.find((i) => i.templateId === item.templateId);

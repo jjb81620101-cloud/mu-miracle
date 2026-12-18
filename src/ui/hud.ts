@@ -8,11 +8,12 @@ import { renderMinimapCanvas } from './minimap';
 import { PanelManager, type ModalType } from './panels';
 
 const SIMULATED_MARQUEE = [
-  '歡迎來到《MU奇蹟》第一期！點擊地面移動、點擊怪物攻擊或開啟「掛機」自動刷怪。',
-  '強化 +10~+15 採「失敗降階」且機率完全公開，絕不爆裝！',
-  '亞特蘭蒂斯深海區域棲息海魔希特拉與九頭蛇，裝備翅膀可飛往天空之城。',
-  '模擬公告：勇者 [聖騎士阿瑞斯] 成功將紅龍鎧甲強化至 +13 璀璨星芒！',
-  '高等打低等怪將觸發經驗衰減，別忘了點擊「傳送」推進至更高階地圖！',
+  '歡迎來到《MU奇蹟》第二期養成循環！前往「🔥合成」開啟瑪雅哥布林合成爐！',
+  '一～三代翅膀鏈：瑪雅武器 → 一代 → (洛克之羽)二代 → (神鷹之羽)三代，依職業確定產出！',
+  '五大經典寵物/坐騎登場：守護天使、小惡魔、彩雲獸、恐龍獸(可飛天空之城)、炎狼獸，永不損毀！',
+  '擊敗怪物掉落職業技能書，於背包點擊學習即可解鎖招牌與進階奧義！',
+  'Lv.150 可於冰風谷祭司賽維娜接取二轉任務，Lv.400 晉升三轉大師解鎖三分支天賦樹！',
+  '模擬公告：勇者 [聖騎士阿瑞斯] 於瑪雅合成爐成功鍛造【三代・暴風之翼】！',
 ];
 
 export class GameHud {
@@ -98,12 +99,13 @@ export class GameHud {
     bottom.className = 'mu-bottom-hud';
     bottom.innerHTML = `
       <div class="mu-nav-strip">
-        <button class="mu-nav-btn" id="nav-auto">⚡ 掛機</button>
-        <button class="mu-nav-btn" id="nav-char">⚔️ 角色<span class="mu-badge-dot" id="hud-stat-dot" style="display:none">0</span></button>
-        <button class="mu-nav-btn" id="nav-inv">🎒 背包</button>
-        <button class="mu-nav-btn" id="nav-enh">💎 強化</button>
-        <button class="mu-nav-btn" id="nav-warp">🌀 傳送</button>
-        <button class="mu-nav-btn" id="nav-shop">🛒 商店</button>
+        <button class="mu-nav-btn" id="nav-auto">⚡掛機</button>
+        <button class="mu-nav-btn" id="nav-char">⚔️角色<span class="mu-badge-dot" id="hud-stat-dot" style="display:none">0</span></button>
+        <button class="mu-nav-btn" id="nav-inv">🎒背包</button>
+        <button class="mu-nav-btn" id="nav-enh">💎強化</button>
+        <button class="mu-nav-btn chaos" id="nav-chaos">🔥合成</button>
+        <button class="mu-nav-btn" id="nav-warp">🌀傳送</button>
+        <button class="mu-nav-btn" id="nav-shop">🛒商店</button>
       </div>
       <div class="mu-orb-dock">
         <div class="mu-orb hp" id="orb-hp" title="點擊喝紅水">
@@ -175,6 +177,7 @@ export class GameHud {
     bottom.querySelector('#nav-char')!.addEventListener('click', () => this.toggleModal('character'));
     bottom.querySelector('#nav-inv')!.addEventListener('click', () => this.toggleModal('inventory'));
     bottom.querySelector('#nav-enh')!.addEventListener('click', () => this.toggleModal('enhance'));
+    bottom.querySelector('#nav-chaos')!.addEventListener('click', () => this.toggleModal('chaos_goblin'));
     bottom.querySelector('#nav-warp')!.addEventListener('click', () => this.toggleModal('teleport'));
     bottom.querySelector('#nav-shop')!.addEventListener('click', () => this.toggleModal('shop'));
     bottom.querySelector('#btn-auto-cfg')!.addEventListener('click', () => this.toggleModal('auto_config'));
@@ -293,7 +296,7 @@ export class GameHud {
 
     // Auto-hunt state
     this.autoBtnEl.classList.toggle('auto-on', p.autoSettings.autoHunt);
-    this.autoBtnEl.textContent = p.autoSettings.autoHunt ? '⚡ 掛機中' : '⚡ 掛機';
+    this.autoBtnEl.textContent = p.autoSettings.autoHunt ? '⚡掛機中' : '⚡掛機';
 
     // Free stat points badge
     if (p.freeStatPoints > 0) {

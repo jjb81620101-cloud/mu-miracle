@@ -13,11 +13,12 @@ import { ExtensionRegistry } from '../systems/extensions';
 import { awardExperience, calculateEffectiveExp } from '../systems/leveling';
 import { addItemToInventory, rollMonsterDrops } from '../systems/loot';
 import type { ThrottledSaveManager } from '../systems/save';
+import { isSkillLearned } from '../systems/skillBooks';
 import {
+  canFlyToIcarus,
   checkSkillRequirements,
   computeDerivedStats,
   getEquippedWeaponSkillId,
-  hasEquippedWings,
 } from '../systems/stats';
 import type {
   ActiveBuff,
@@ -241,8 +242,8 @@ export class GameWorld {
   ): { ok: boolean; reason?: string; cost: number } {
     const target = MAPS[targetMapId];
     if (!target) return { ok: false, reason: '未知地圖', cost: 0 };
-    if (target.requiresWings && !hasEquippedWings(this.player)) {
-      return { ok: false, reason: '進入「天空之城」必須裝備翅膀！', cost: 0 };
+    if (target.requiresWings && !canFlyToIcarus(this.player)) {
+      return { ok: false, reason: '進入「天空之城」必須裝備翅膀或恐龍獸！', cost: 0 };
     }
     const reqLv = viaWarp ? target.warpReqLevel : target.walkReqLevel;
     if (this.player.level < reqLv) {
@@ -418,6 +419,10 @@ export class GameWorld {
 
   castSkill(skillId: string): boolean {
     const skill = getSkillDef(skillId);
+    if (!isSkillLearned(this.player, skill.id)) {
+      this.callbacks.onToast?.(`尚未學習「${skill.name}」，請先打怪掉落並使用對應技能書！`, 'danger');
+      return false;
+    }
     const req = checkSkillRequirements(this.player, skill);
     if (!req.met) {
       this.callbacks.onToast?.(`無法施放「${skill.name}」：${req.missing.join('、')}`, 'danger');
@@ -751,18 +756,24 @@ export class GameWorld {
       case 'hellfire':
       case 'earthshake':
       case 'cyclone':
-        this.particles.spawn('ring', px, py, 0, 0, 18, skill.aoeRadius || 120, 0.58, skill.color, '#fef08a', 0, 0, budget);
-        for (let i = 0; i < 14; i++) {
-          const a = (i / 14) * Math.PI * 2;
+      case 'rageful_blow':
+      case 'knight_combo':
+      case 'nova_blast':
+      case 'gigantic_storm':
+      case 'fire_scream':
+        this.particles.spawn('pillar', px, py, 0, 0, 34, 64, 0.55, skill.color, '#ffffff', 0, 0, budget);
+        this.particles.spawn('ring', px, py, 0, 0, 18, skill.aoeRadius || 140, 0.62, skill.color, '#fef08a', 0, 0, budget);
+        for (let i = 0; i < 16; i++) {
+          const a = (i / 16) * Math.PI * 2;
           this.particles.spawn(
             'spark',
-            px + Math.cos(a) * 20,
-            py + Math.sin(a) * 20,
-            Math.cos(a) * 190,
-            Math.sin(a) * 190,
+            px + Math.cos(a) * 24,
+            py + Math.sin(a) * 24,
+            Math.cos(a) * 210,
+            Math.sin(a) * 210,
             7,
             1,
-            0.48,
+            0.52,
             skill.color,
             '#ffffff',
             0,
@@ -770,6 +781,28 @@ export class GameWorld {
             budget
           );
         }
+        break;
+
+      case 'ice_arrow':
+        this.projectiles.spawn({
+          fromPlayer: true,
+          style: 'arrow',
+          x: px + Math.cos(angle) * 20,
+          y: py + Math.sin(angle) * 20,
+          vx: Math.cos(angle) * 480,
+          vy: Math.sin(angle) * 480,
+          angle,
+          maxAge: 0.65,
+          radius: 16,
+          color: '#22d3ee',
+          accentColor: '#ffffff',
+          skillId: skill.id,
+          piercing: true,
+          wobblePhase: 0,
+          wobbleAmp: 0,
+          damageOverride: 0,
+        });
+        this.particles.spawn('ring', tx, ty, 0, 0, 14, 96, 0.52, '#38bdf8', '#e0f2fe', 0, 0, budget);
         break;
 
       case 'buff_heal':
@@ -911,6 +944,11 @@ export class GameWorld {
           `升級！Lv.${lvRes.newLevel}（獲得 +${lvRes.pointsGained} 屬性點）`,
           'gold'
         );
+        if (lvRes.newLevel >= 150 && this.player.jobTier === 0) {
+          this.callbacks.onToast?.('✨ 已達 Lv.150！可前往冰風谷祭司賽維娜接取二轉任務！', 'gold');
+        } else if (lvRes.newLevel >= 400 && this.player.jobTier < 2) {
+          this.callbacks.onToast?.('👑 已達 Lv.400！可前往冰風谷祭司賽維娜晉升三轉大師！', 'gold');
+        }
       }
     }
 
@@ -1256,12 +1294,43 @@ export class GameWorld {
     for (const sid of slots) {
       const s = getSkillDef(sid);
       if (s.isBuff || s.isHeal) continue;
+      if (!isSkillLearned(this.player, sid)) continue;
       if ((this.skillCooldowns[sid] ?? 0) > 0) continue;
       if (this.player.mp < s.mpCost) continue;
       if (!checkSkillRequirements(this.player, s).met) continue;
       return s;
     }
     return getSkillDef('basic_attack');
+  }
+
+  /** Dramatic 3D Chaos Goblin Forge synthesis burst VFX in the Three.js scene */
+  triggerChaosForgeVfx(success: boolean): void {
+    const budget = this.quality.getProfile().particleBudgetRatio;
+    const px = this.player.x;
+    const py = this.player.y;
+    const primary = success ? '#facc15' : '#ef4444';
+    const secondary = success ? '#c084fc' : '#f97316';
+    this.particles.spawn('pillar', px, py, 0, 0, 38, 72, 0.95, primary, '#ffffff', 0, 0, budget);
+    this.particles.spawn('ring', px, py, 0, 0, 14, 125, 0.8, primary, secondary, 0, 0, budget);
+    this.particles.spawn('ring', px, py, 0, 0, 26, 95, 0.65, secondary, '#ffffff', 0, 0, budget);
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2;
+      this.particles.spawn(
+        'spark',
+        px + Math.cos(a) * 20,
+        py + Math.sin(a) * 20,
+        Math.cos(a) * (120 + (i % 3) * 45),
+        Math.sin(a) * (120 + (i % 3) * 45),
+        6,
+        1,
+        0.7,
+        i % 2 === 0 ? primary : secondary,
+        '#ffffff',
+        0,
+        0,
+        budget
+      );
+    }
   }
 
   private updateMonsters(dt: number): void {

@@ -37,6 +37,10 @@ export interface DerivedStats {
   zenBonusRatio: number; // extra gold ratio
   wingDmgBonus: number; // from wings
   wingDmgAbsorb: number; // from wings
+  petDmgBonus: number; // from pets/mounts (Imp/Dinorant/Fenrir)
+  petDmgAbsorb: number; // from pets/mounts (Angel/Dinorant/Fenrir)
+  petMoveSpeedBonus: number; // from mounts (Uniria/Dinorant/Fenrir)
+  canFlyIcarus: boolean; // true if wings OR Dinorant equipped
   setBonusDesc: string[];
 }
 
@@ -54,7 +58,21 @@ export type EquipSlot =
   | 'ring1'
   | 'ring2';
 
-export type ItemCategory = 'weapon' | 'armor' | 'wings' | 'pet' | 'accessory' | 'jewel' | 'potion' | 'quest';
+export type ItemCategory =
+  | 'weapon'
+  | 'armor'
+  | 'wings'
+  | 'pet'
+  | 'accessory'
+  | 'jewel'
+  | 'potion'
+  | 'quest'
+  | 'material'
+  | 'skillbook'
+  | 'ticket';
+
+export type PetKind = 'angel' | 'imp' | 'uniria' | 'dinorant' | 'fenrir';
+export type PetMode = 'follow' | 'mount';
 
 export type JewelType = 'bless' | 'soul' | 'life' | 'chaos' | 'creation';
 
@@ -110,8 +128,18 @@ export interface ItemTemplate {
   baseMagicPct?: number;
   baseDef?: number;
   baseSpeed?: number;
+  isChaosWeapon?: boolean;
+  wingGen?: 1 | 2 | 3;
   wingDmgPct?: number;
   wingAbsorbPct?: number;
+  petKind?: PetKind;
+  petMode?: PetMode;
+  petDmgPct?: number;
+  petAbsorbPct?: number;
+  petMoveSpeedBonus?: number;
+  petCanFlyIcarus?: boolean;
+  teachesSkillId?: string;
+  ticketFor?: 'blood_castle' | 'devil_square';
   weaponSkillId?: string; // innate weapon skill when hasSkill === true
   jewelType?: JewelType;
   potionType?: PotionType;
@@ -158,13 +186,21 @@ export type SkillVisualType =
   | 'buff_def'
   | 'buff_life'
   | 'buff_barrier'
-  | 'buff_crit';
+  | 'buff_crit'
+  | 'rageful_blow'
+  | 'knight_combo'
+  | 'nova_blast'
+  | 'ice_arrow'
+  | 'gigantic_storm'
+  | 'fire_scream';
 
 export interface SkillDef {
   id: string;
   name: string;
   classes: ClassId[];
   isWeaponSkill?: boolean;
+  bookItemId?: string; // skill book template ID that teaches this skill
+  reqJobTier?: JobTier;
   isBuff?: boolean;
   isHeal?: boolean;
   buffType?: 'atk' | 'def' | 'life' | 'barrier' | 'crit';
@@ -216,7 +252,7 @@ export interface NpcDef {
   id: string;
   name: string;
   title: string;
-  role: 'shop' | 'priestess' | 'blacksmith' | 'goblin_preview';
+  role: 'shop' | 'priestess' | 'blacksmith' | 'goblin_preview' | 'chaos_goblin';
   x: number;
   y: number;
   color: string;
@@ -351,8 +387,10 @@ export interface PlayerSaveData {
   equipment: Partial<Record<EquipSlot, ItemInstance>>;
   inventory: ItemInstance[]; // Main bag (page 0) + expanded storage tabs (pages 1..2)
   storagePagesUnlocked: number; // 1..3 (simplified warehouse = expanded inventory)
+  learnedSkills: string[]; // skill IDs unlocked by starter or Skill Books
   skillBar: string[]; // up to 5 skill IDs
   classChange: ClassChangeState;
+  masterBranches?: { defense: number; skill: number; attack: number };
   autoSettings: AutoSettings;
   killsTotal: number;
   playTimeSeconds: number;
