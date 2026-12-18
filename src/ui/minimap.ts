@@ -82,13 +82,68 @@ export function renderMinimapCanvas(
     }
   }
 
-  // Alive Monsters (red dots; bosses larger orange dots)
+  // Alive Monsters (normal red, boss orange, Golden Monster pulsing gold ring, World Boss crimson skull ring!)
+  const pulse = 0.65 + 0.35 * Math.sin(world.worldTime * 7);
   for (let i = 0; i < world.monsters.length; i++) {
     const m = world.monsters[i];
     if (!m.alive) continue;
+    const mx = m.x * sx;
+    const my = m.y * sy;
+
+    if (m.template.isGolden) {
+      ctx.strokeStyle = `rgba(250, 204, 21, ${pulse.toFixed(2)})`;
+      ctx.lineWidth = detailed ? 2 : 1.3;
+      ctx.beginPath();
+      ctx.arc(mx, my, (detailed ? 9 : 5) * (0.85 + pulse * 0.25), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(mx, my, detailed ? 4.5 : 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      if (detailed) {
+        ctx.font = 'bold 10px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#fef08a';
+        ctx.fillText(`★ ${m.template.name}`, mx, my - 10);
+      }
+      continue;
+    }
+
+    if (m.template.isWorldBoss) {
+      ctx.strokeStyle = `rgba(244, 63, 94, ${pulse.toFixed(2)})`;
+      ctx.lineWidth = detailed ? 2.2 : 1.5;
+      ctx.beginPath();
+      ctx.arc(mx, my, (detailed ? 11 : 6) * (0.85 + pulse * 0.25), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#fb7185';
+      ctx.beginPath();
+      ctx.arc(mx, my, detailed ? 5.2 : 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      if (detailed) {
+        ctx.font = 'bold 10.5px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#fda4af';
+        ctx.fillText(`☠ ${m.template.name}`, mx, my - 12);
+      }
+      continue;
+    }
+
+    if (m.template.isObjective) {
+      ctx.fillStyle = m.template.isObjective === 'bc_statue' ? '#38bdf8' : '#f97316';
+      const sz = detailed ? 8 : 5;
+      ctx.fillRect(mx - sz * 0.5, my - sz * 0.5, sz, sz);
+      if (detailed) {
+        ctx.font = 'bold 10px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = m.template.isObjective === 'bc_statue' ? '#7dd3fc' : '#fdba74';
+        ctx.fillText(m.template.name, mx, my - 8);
+      }
+      continue;
+    }
+
     ctx.fillStyle = m.template.isBoss ? '#f97316' : '#ef4444';
     ctx.beginPath();
-    ctx.arc(m.x * sx, m.y * sy, m.template.isBoss ? (detailed ? 4 : 2.5) : (detailed ? 2.2 : 1.4), 0, Math.PI * 2);
+    ctx.arc(mx, my, m.template.isBoss ? (detailed ? 4 : 2.5) : (detailed ? 2.2 : 1.4), 0, Math.PI * 2);
     ctx.fill();
   }
 

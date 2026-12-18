@@ -69,7 +69,8 @@ export type ItemCategory =
   | 'quest'
   | 'material'
   | 'skillbook'
-  | 'ticket';
+  | 'ticket'
+  | 'box';
 
 export type PetKind = 'angel' | 'imp' | 'uniria' | 'dinorant' | 'fenrir';
 export type PetMode = 'follow' | 'mount';
@@ -140,6 +141,8 @@ export interface ItemTemplate {
   petCanFlyIcarus?: boolean;
   teachesSkillId?: string;
   ticketFor?: 'blood_castle' | 'devil_square';
+  ticketTier?: 1 | 2 | 3 | 4 | 5;
+  kundunBoxTier?: 1 | 2 | 3 | 4 | 5;
   weaponSkillId?: string; // innate weapon skill when hasSkill === true
   jewelType?: JewelType;
   potionType?: PotionType;
@@ -227,7 +230,9 @@ export type MapId =
   | 'dungeon'
   | 'atlans'
   | 'losttower'
-  | 'icarus';
+  | 'icarus'
+  | 'blood_castle'
+  | 'devil_square';
 
 export type BiomeType =
   | 'grass_fortress'
@@ -235,7 +240,9 @@ export type BiomeType =
   | 'dungeon_crypt'
   | 'atlans_sea'
   | 'lost_tower'
-  | 'icarus_sky';
+  | 'icarus_sky'
+  | 'blood_castle'
+  | 'devil_square';
 
 export interface PortalDef {
   id: string;
@@ -252,7 +259,7 @@ export interface NpcDef {
   id: string;
   name: string;
   title: string;
-  role: 'shop' | 'priestess' | 'blacksmith' | 'goblin_preview' | 'chaos_goblin';
+  role: 'shop' | 'priestess' | 'blacksmith' | 'goblin_preview' | 'chaos_goblin' | 'archangel';
   x: number;
   y: number;
   color: string;
@@ -324,6 +331,10 @@ export interface MonsterTemplate {
   attackCooldown: number;
   aggressive: boolean;
   isBoss?: boolean;
+  isGolden?: boolean;
+  isWorldBoss?: boolean;
+  kundunBoxTier?: 1 | 2 | 3 | 4 | 5;
+  isObjective?: 'bc_gate' | 'bc_statue';
   radius: number;
   bodyStyle:
     | 'spider'
@@ -339,7 +350,15 @@ export interface MonsterTemplate {
     | 'death_knight'
     | 'balrog'
     | 'phoenix'
-    | 'drakan';
+    | 'drakan'
+    | 'golden_goblin'
+    | 'golden_titan'
+    | 'golden_dragon'
+    | 'golden_lizard'
+    | 'ice_golem'
+    | 'kundun'
+    | 'bc_gate'
+    | 'bc_statue';
   colorPrimary: string;
   colorSecondary: string;
   glowColor?: string;
@@ -419,13 +438,43 @@ export interface Phase2ExtensionState {
   wingCraftHistory: number;
 }
 
+export type DailyQuestCategory = 'kill' | 'event' | 'collect';
+
+export interface DailyQuestRecord {
+  id: string;
+  category: DailyQuestCategory;
+  title: string;
+  description: string;
+  target: number;
+  progress: number;
+  claimed: boolean;
+  rewardExp: number;
+  rewardZen: number;
+  rewardItemId?: string;
+  rewardItemQty?: number;
+}
+
+export interface WorldBossTimerRecord {
+  bossId: string;
+  nextSpawnAt: number;
+  active: boolean;
+  lastDefeatedAt?: number;
+}
+
 export interface Phase3ExtensionState {
   dailyQuestsDate?: string;
+  dailyLastResetAt?: number;
+  dailyQuests?: DailyQuestRecord[];
   dailyQuestProgress: Record<string, number>;
   goldenInvasionNextAt?: number;
+  goldenInvasionEndsAt?: number;
   worldBossNextAt?: number;
+  worldBossStates?: Record<string, WorldBossTimerRecord>;
   bloodCastleTierCleared: number;
   devilSquareBestScore: number;
+  devilSquareBestRank?: number;
+  goldenKillsTotal?: number;
+  worldBossKillsTotal?: number;
 }
 
 export interface Phase4ExtensionState {

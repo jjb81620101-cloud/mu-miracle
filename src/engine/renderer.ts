@@ -242,10 +242,12 @@ export class WorldRenderer {
       }
     }
 
-    // 4. Sync & Animate 3D Monsters (with viewport distance culling!)
+    // 4. Sync & Animate 3D Monsters (with viewport distance culling & stale rig cleanup!)
     const cullSq = 980 * 980;
+    const activeIds = new Set<number>();
     for (let i = 0; i < world.monsters.length; i++) {
       const m = world.monsters[i];
+      activeIds.add(m.id);
       let rig = this.monsterRigs.get(m.id);
       if (!rig) {
         rig = createMonsterRig(m.template);
@@ -278,6 +280,15 @@ export class WorldRenderer {
         beamDx,
         beamDz
       );
+    }
+
+    if (this.monsterRigs.size > activeIds.size) {
+      for (const [id, rig] of this.monsterRigs) {
+        if (!activeIds.has(id)) {
+          this.scene.remove(rig.group);
+          this.monsterRigs.delete(id);
+        }
+      }
     }
 
     // 5. Sync 3D VFX (Skill Meshes, Projectiles, Volumetric Loot Light Pillars)
@@ -385,23 +396,55 @@ export class WorldRenderer {
       if (!pos) continue;
 
       const isTarget = m.id === world.targetMonsterId;
-      const showLabel = isTarget || m.template.isBoss || m.aggroed;
-      const barW = m.template.isBoss ? 68 : 40;
+      const isSpecial = Boolean(
+        m.template.isBoss || m.template.isGolden || m.template.isWorldBoss || m.template.isObjective
+      );
+      const showLabel = isTarget || isSpecial || m.aggroed;
+      const barW = m.template.isWorldBoss || m.template.isObjective ? 88 : m.template.isBoss ? 68 : 40;
       const ratio = Math.max(0, Math.min(1, m.hp / m.maxHp));
 
-      ctx.fillStyle = 'rgba(4, 6, 12, 0.82)';
-      ctx.fillRect(pos.x - barW * 0.5, pos.y, barW, 5);
-      ctx.fillStyle = m.template.isBoss ? '#f59e0b' : '#ef4444';
-      ctx.fillRect(pos.x - barW * 0.5 + 1, pos.y + 1, (barW - 2) * ratio, 3);
+      ctx.fillStyle = 'rgba(4, 6, 12, 0.86)';
+      ctx.fillRect(pos.x - barW * 0.5, pos.y, barW, isSpecial ? 6 : 5);
+      ctx.fillStyle = m.template.isGolden
+        ? '#facc15'
+        : m.template.isWorldBoss
+          ? '#f43f5e'
+          : m.template.isObjective === 'bc_statue'
+            ? '#38bdf8'
+            : m.template.isBoss
+              ? '#f59e0b'
+              : '#ef4444';
+      ctx.fillRect(pos.x - barW * 0.5 + 1, pos.y + 1, (barW - 2) * ratio, isSpecial ? 4 : 3);
 
       if (showLabel) {
-        ctx.font = m.template.isBoss ? 'bold 11.5px system-ui, sans-serif' : '10.5px system-ui, sans-serif';
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = 'rgba(0,0,0,0.9)';
-        const label = `${m.template.isBoss ? '👑 ' : ''}${m.template.name} Lv.${m.template.level}`;
-        ctx.strokeText(label, pos.x, pos.y - 5);
-        ctx.fillStyle = m.template.isBoss ? '#fde047' : '#f8fafc';
-        ctx.fillText(label, pos.x, pos.y - 5);
+        ctx.font = isSpecial ? 'bold 12px system-ui, sans-serif' : '10.5px system-ui, sans-serif';
+        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+        const prefix = m.template.isWorldBoss
+          ? '☠ 世界BOSS '
+          : m.template.isGolden
+            ? '★ '
+            : m.template.isObjective === 'bc_gate'
+              ? '🛡 '
+              : m.template.isObjective === 'bc_statue'
+                ? '💎 '
+                : m.template.isBoss
+                  ? '👑 '
+                  : '';
+        const sealTag = m.invulnerable ? ' [封印中]' : '';
+        const lvTag = m.template.isObjective ? '' : ` Lv.${m.template.level}`;
+        const label = `${prefix}${m.template.name}${lvTag}${sealTag}`;
+        ctx.strokeText(label, pos.x, pos.y - 6);
+        ctx.fillStyle = m.template.isGolden
+          ? '#fef08a'
+          : m.template.isWorldBoss
+            ? '#fda4af'
+            : m.template.isObjective === 'bc_statue'
+              ? '#7dd3fc'
+              : m.template.isBoss
+                ? '#fde047'
+                : '#f8fafc';
+        ctx.fillText(label, pos.x, pos.y - 6);
       }
     }
 

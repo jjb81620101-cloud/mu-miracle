@@ -166,6 +166,61 @@ export function getBiomeGroundTextures(biome: BiomeType): GroundTextureSet {
         bctx.fillRect(x + 3, y + 3, tile - 6, tile - 6);
       }
     }
+  } else if (biome === 'blood_castle') {
+    // Crimson-stained Gothic Blood Castle stone tiles
+    ctx.fillStyle = '#241015';
+    ctx.fillRect(0, 0, size, size);
+    const tile = 64;
+    for (let y = 0; y < size; y += tile) {
+      for (let x = 0; x < size; x += tile) {
+        const h = hash(x, y, seed);
+        ctx.fillStyle = `rgb(${56 + Math.round(h * 26)}, ${24 + Math.round(h * 14)}, ${28 + Math.round(h * 14)})`;
+        ctx.fillRect(x + 2, y + 2, tile - 4, tile - 4);
+        ctx.strokeStyle = '#140609';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x + 1, y + 1, tile - 2, tile - 2);
+        bctx.fillStyle = `rgb(${125 + Math.round(h * 75)},${125 + Math.round(h * 75)},${125 + Math.round(h * 75)})`;
+        bctx.fillRect(x + 3, y + 3, tile - 6, tile - 6);
+      }
+    }
+    // Glowing crimson vein accents
+    ctx.strokeStyle = 'rgba(225, 29, 72, 0.28)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 24; i++) {
+      const x = hash(i, 7, seed) * size;
+      const y = hash(i, 8, seed) * size;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (hash(i, 9, seed) - 0.5) * 90, y + (hash(i, 10, seed) - 0.5) * 90);
+      ctx.stroke();
+    }
+  } else if (biome === 'devil_square') {
+    // Dark obsidian volcanic floor with glowing violet-crimson demonic cracks
+    ctx.fillStyle = '#140b1c';
+    ctx.fillRect(0, 0, size, size);
+    const tile = 64;
+    for (let y = 0; y < size; y += tile) {
+      for (let x = 0; x < size; x += tile) {
+        const h = hash(x, y, seed);
+        ctx.fillStyle = `rgb(${30 + Math.round(h * 22)}, ${16 + Math.round(h * 12)}, ${42 + Math.round(h * 26)})`;
+        ctx.fillRect(x + 2, y + 2, tile - 4, tile - 4);
+        ctx.strokeStyle = '#09040d';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x + 1, y + 1, tile - 2, tile - 2);
+        bctx.fillStyle = `rgb(${115 + Math.round(h * 80)},${115 + Math.round(h * 80)},${115 + Math.round(h * 80)})`;
+        bctx.fillRect(x + 3, y + 3, tile - 6, tile - 6);
+      }
+    }
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.30)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 32; i++) {
+      const x = hash(i, 3, seed) * size;
+      const y = hash(i, 4, seed) * size;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (hash(i, 5, seed) - 0.5) * 110, y + (hash(i, 6, seed) - 0.5) * 110);
+      ctx.stroke();
+    }
   } else {
     ctx.fillStyle = '#132a4f';
     ctx.fillRect(0, 0, size, size);

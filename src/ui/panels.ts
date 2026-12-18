@@ -1,6 +1,11 @@
 import { CHAOS_RECIPES, type ChaosRecipeCategory } from '../data/chaosRecipes';
 import { CLASS_LIST, CLASSES, getClassDisplayName } from '../data/classes';
 import { getGlowTier } from '../data/enhancement';
+import {
+  BLOOD_CASTLE_TIERS,
+  DEVIL_SQUARE_TIERS,
+  WORLD_BOSS_BLUEPRINTS,
+} from '../data/events';
 import { ALL_EXC_AFFIXES, getExcellentRarityLabel } from '../data/excellent';
 import { getItemTemplate, getShopCatalog } from '../data/items';
 import { MAP_ORDER, MAPS } from '../data/maps';
@@ -13,12 +18,23 @@ import {
   getClassChangeStatus,
 } from '../systems/classChange';
 import {
+  claimDailyQuestReward,
+  ensureDailyQuestsCurrent,
+  getMsUntilMidnight,
+  recordDailyQuestProgress,
+} from '../systems/dailyQuests';
+import {
   applyJewelOfLife,
   countJewels,
   executeEnhance,
   previewEnhance,
   previewLifeOption,
 } from '../systems/enhancement';
+import {
+  countTicketsForTier,
+  type InstanceRewardSummary,
+} from '../systems/instances';
+import { openKundunBox } from '../systems/kundunBox';
 import {
   allocateStat,
   getStatResetCost,
@@ -42,6 +58,7 @@ import {
   getEquippedPetTemplate,
   getItemEffectiveStats,
 } from '../systems/stats';
+import { formatCountdownMs } from '../systems/worldEvents';
 import type { ClassId, EquipSlot, ItemInstance, StatKey } from '../types/game';
 import { renderMinimapCanvas } from './minimap';
 
@@ -51,6 +68,8 @@ export type ModalType =
   | 'inventory'
   | 'enhance'
   | 'chaos_goblin'
+  | 'events'
+  | 'instance_result'
   | 'teleport'
   | 'shop'
   | 'minimap'
@@ -58,6 +77,7 @@ export type ModalType =
   | 'auto_config';
 
 export type ChaosTabType = ChaosRecipeCategory | 'enhance_high';
+export type EventsTabType = 'hotspots' | 'daily' | 'blood_castle' | 'devil_square';
 
 const SLOT_LABELS: Array<{ slot: EquipSlot; label: string }> = [
   { slot: 'mainHand', label: '主武器' },
@@ -86,6 +106,9 @@ export class PanelManager {
   selectedBagPage = 0; // 0 = main bag, 1..2 = expanded storage tabs
   enhanceTargetUid: string | null = null;
   chaosTab: ChaosTabType = 'wings';
+  eventsTab: EventsTabType = 'hotspots';
+  instanceResult: InstanceRewardSummary | null = null;
+  lastKundunReveal: string | null = null;
   chaosForgeState: 'idle' | 'forging' | 'success' | 'fail' = 'idle';
   chaosForgeMessage = '放入固定配方材料，公開顯示機率與費用，開始瑪雅鍛造！';
   bigMinimapCanvas: HTMLCanvasElement | null = null;
@@ -98,6 +121,11 @@ export class PanelManager {
     this.host = host;
     this.world = world;
     this.cb = cb;
+  }
+
+  openInstanceResult(summary: InstanceRewardSummary): void {
+    this.instanceResult = summary;
+    this.open('instance_result');
   }
 
   open(modal: ModalType): void {
@@ -132,6 +160,8 @@ export class PanelManager {
       inventory: '🎒 背包紙娃娃與擴充倉庫',
       enhance: '💎 寶石強化與追加系統',
       chaos_goblin: '🔥 瑪雅哥布林合成爐 (Chaos Goblin)',
+      events: '🌟 世界熱點、每日任務與活動副本',
+      instance_result: '🏆 副本結算與獎勵領取',
       teleport: '🌀 奇蹟大陸傳送陣',
       shop: '🛒 城鎮商店與裝備修理',
       minimap: `🗺️ ${this.world.map.name} 全景小地圖（點擊尋路）`,
@@ -174,6 +204,12 @@ export class PanelManager {
         break;
       case 'chaos_goblin':
         this.renderChaosGoblin(body);
+        break;
+      case 'events':
+        this.renderEventsCenter(body);
+        break;
+      case 'instance_result':
+        this.renderInstanceResult(body);
         break;
       case 'teleport':
         this.renderTeleport(body);
@@ -438,7 +474,13 @@ export class PanelManager {
     pdSec.append(pdGrid);
     body.append(pdSec);
 
-    // 2. Selected Item Large Detail Tooltip Card
+    // 2. Selected Item Large Detail Tooltip Card (+ recent Kundun Box reveal banner)
+    if (this.lastKundunReveal) {
+      const rev = document.createElement('div');
+      rev.className = 'mu-kundun-reveal';
+      rev.textContent = this.lastKundunReveal;
+      body.append(rev);
+    }
     const selectedInfo = this.findItemByUid(this.selectedItemUid);
     if (selectedInfo) {
       body.append(this.buildItemDetailCard(selectedInfo.item, selectedInfo.equippedSlot));
@@ -592,6 +634,38 @@ export class PanelManager {
 
     const actions = document.createElement('div');
     actions.className = 'mu-card-actions';
+
+    if (tpl.category === 'box' && !equippedSlot) {
+      const openBtn = document.createElement('button');
+      openBtn.className = 'mu-btn sm gold-btn';
+      openBtn.textContent = `🎁 開啟【${tpl.name}】`;
+      openBtn.addEventListener('click', () => {
+        const res = openKundunBox(p, item.uid);
+        if (res.ok) {
+          this.lastKundunReveal = res.message;
+          this.selectedItemUid = res.rewards[0]?.uid ?? null;
+          recordDailyQuestProgress(this.world.worldEvents.phase3, 'collect', 1, p.level);
+          this.world.triggerChaosForgeVfx(true);
+          this.world.markDirty();
+          this.cb.onRefresh();
+        }
+        this.cb.onToast(res.message, res.ok ? 'gold' : 'danger');
+        this.render();
+      });
+      actions.append(openBtn);
+    }
+
+    if (tpl.category === 'ticket' && tpl.ticketFor && !equippedSlot) {
+      const goBtn = document.createElement('button');
+      goBtn.className = 'mu-btn sm';
+      goBtn.textContent =
+        tpl.ticketFor === 'blood_castle' ? '🏰 前往血色城堡入口' : '🔥 前往惡魔廣場入口';
+      goBtn.addEventListener('click', () => {
+        this.eventsTab = tpl.ticketFor === 'blood_castle' ? 'blood_castle' : 'devil_square';
+        this.open('events');
+      });
+      actions.append(goBtn);
+    }
 
     if (tpl.category === 'skillbook' && !equippedSlot) {
       const sbCheck = checkSkillBookLearn(p, item);
@@ -1417,6 +1491,400 @@ export class PanelManager {
     if (p.jobTier >= 2) {
       sec.append(this.buildMasterTreeWidget());
     }
+    body.append(sec);
+  }
+
+  private renderEventsCenter(body: HTMLElement): void {
+    const p = this.world.player;
+    const now = Date.now();
+    const ev = this.world.worldEvents;
+    const phase3 = ev.phase3;
+    ensureDailyQuestsCurrent(phase3, p.level, now);
+
+    // 4-tab switcher
+    const tabBar = document.createElement('div');
+    tabBar.className = 'mu-chaos-tabs';
+    const tabs: Array<{ id: EventsTabType; label: string }> = [
+      { id: 'hotspots', label: '🐉 黃金/BOSS' },
+      { id: 'daily', label: '📜 每日任務' },
+      { id: 'blood_castle', label: '🏰 血色城堡' },
+      { id: 'devil_square', label: '🔥 惡魔廣場' },
+    ];
+    for (const t of tabs) {
+      const btn = document.createElement('button');
+      btn.className = `mu-btn sm ${this.eventsTab === t.id ? '' : 'secondary'}`;
+      btn.textContent = t.label;
+      btn.addEventListener('click', () => {
+        this.eventsTab = t.id;
+        this.render();
+      });
+      tabBar.append(btn);
+    }
+    body.append(tabBar);
+
+    if (this.eventsTab === 'hotspots') {
+      const summary = ev.getHudSummary(now);
+
+      // 1. Golden Invasion Section
+      const giSec = document.createElement('div');
+      giSec.className = 'mu-section';
+      giSec.innerHTML = `
+        <div class="mu-section-title">
+          <span>🐉 黃金怪入侵（Golden Invasion）</span>
+          <span class="mu-zen-txt">${
+            summary.goldenActive
+              ? `進行中 · 剩餘 ${summary.goldenRemainingAlive} 隻 (${formatCountdownMs(summary.goldenRemainingMs)})`
+              : `下次倒數 ${formatCountdownMs(summary.goldenNextInMs)}`
+          }</span>
+        </div>
+        <div class="mu-list-sub">
+          定時於多個開放地圖刷新黃金哥布林／黃金泰坦／黃金龍／黃金蜥蜴王／黃金破壞騎士，擊殺必掉「昆頓寶盒 +1~+5」！
+        </div>
+      `;
+
+      const giActionRow = document.createElement('div');
+      giActionRow.className = 'mu-card-actions';
+      const triggerGiBtn = document.createElement('button');
+      triggerGiBtn.className = 'mu-btn sm gold-btn';
+      triggerGiBtn.textContent = summary.goldenActive ? '🔄 刷新新一輪黃金入侵' : '⚡ 立即觸發黃金怪入侵';
+      triggerGiBtn.addEventListener('click', () => {
+        this.world.triggerGoldenInvasionNow();
+        this.cb.onRefresh();
+        this.render();
+      });
+      giActionRow.append(triggerGiBtn);
+      giSec.append(giActionRow);
+
+      if (ev.goldenInvasionActive && ev.goldenHotspots.length > 0) {
+        for (const hs of ev.goldenHotspots) {
+          const mapName = MAPS[hs.blueprint.mapId].name;
+          const row = document.createElement('div');
+          row.className = 'mu-list-row';
+          row.innerHTML = `
+            <div class="mu-list-info">
+              <strong style="color:${hs.alive ? '#fde047' : '#64748b'}">
+                ★ ${hs.blueprint.spotName} · 昆頓寶盒 +${hs.blueprint.boxTier}
+              </strong>
+              <span class="mu-list-sub">地圖：${mapName} ｜ 狀態：${hs.alive ? '✨ 存活中（可獵殺）' : '✓ 已擊殺'}</span>
+            </div>
+          `;
+          const goBtn = document.createElement('button');
+          goBtn.className = `mu-btn sm ${hs.alive ? 'success' : 'secondary'}`;
+          goBtn.textContent = hs.alive ? '前往獵殺' : '已清除';
+          goBtn.disabled = !hs.alive;
+          goBtn.addEventListener('click', () => {
+            const res = this.world.navigateToHotspot(
+              hs.blueprint.mapId,
+              hs.blueprint.x,
+              hs.blueprint.y
+            );
+            if (res.ok) this.close();
+          });
+          row.append(goBtn);
+          giSec.append(row);
+        }
+      }
+      body.append(giSec);
+
+      // 2. World Bosses Section
+      const wbSec = document.createElement('div');
+      wbSec.className = 'mu-section';
+      wbSec.innerHTML = `
+        <div class="mu-section-title">
+          <span>👑 世界 BOSS 定時刷新（30–60 分鐘標準週期）</span>
+        </div>
+        <div class="mu-list-sub">
+          單人版支援自動週期倒數與手動立即召喚，擊殺必掉高階「昆頓寶盒」與創造寶石／合成羽毛！
+        </div>
+      `;
+
+      for (const bp of WORLD_BOSS_BLUEPRINTS) {
+        const st = ev.getWorldBossState(bp.id);
+        const isActive = Boolean(st?.active);
+        const remMs = isActive ? 0 : Math.max(0, (st?.nextSpawnAt ?? now) - now);
+        const cycleMin = Math.round(bp.respawnCycleMs / 60000);
+        const mapName = MAPS[bp.mapId].name;
+
+        const row = document.createElement('div');
+        row.className = 'mu-list-row';
+        row.innerHTML = `
+          <div class="mu-list-info">
+            <strong style="color:${isActive ? '#fda4af' : '#f8fafc'}">
+              ☠ ${bp.name} <span class="mu-pill ${isActive ? 'danger' : 'opt'}">${
+                isActive ? '已降臨！' : `倒數 ${formatCountdownMs(remMs)}`
+              }</span>
+            </strong>
+            <span class="mu-list-sub">地點：${mapName} ｜ 建議 Lv.${bp.recommendedLevel}+ ｜ 週期 ${cycleMin} 分鐘 ｜ 絕招：${bp.signatureSkillName}</span>
+            <span class="mu-list-sub">必掉：🎁 昆頓寶盒 +${bp.boxTier} ＋ 高階寶石／羽毛</span>
+          </div>
+        `;
+        const btnWrap = document.createElement('div');
+        btnWrap.style.display = 'flex';
+        btnWrap.style.flexDirection = 'column';
+        btnWrap.style.gap = '4px';
+
+        if (isActive) {
+          const huntBtn = document.createElement('button');
+          huntBtn.className = 'mu-btn sm danger';
+          huntBtn.textContent = '前往討伐';
+          huntBtn.addEventListener('click', () => {
+            const res = this.world.navigateToHotspot(bp.mapId, bp.x, bp.y);
+            if (res.ok) this.close();
+          });
+          btnWrap.append(huntBtn);
+        } else {
+          const summonBtn = document.createElement('button');
+          summonBtn.className = 'mu-btn sm gold-btn';
+          summonBtn.textContent = '立即召喚';
+          summonBtn.addEventListener('click', () => {
+            this.world.triggerWorldBossNow(bp.id);
+            this.cb.onRefresh();
+            this.render();
+          });
+          btnWrap.append(summonBtn);
+        }
+        row.append(btnWrap);
+        wbSec.append(row);
+      }
+      body.append(wbSec);
+      return;
+    }
+
+    if (this.eventsTab === 'daily') {
+      const resetInMs = getMsUntilMidnight(now);
+      const dqSec = document.createElement('div');
+      dqSec.className = 'mu-section';
+      dqSec.innerHTML = `
+        <div class="mu-section-title">
+          <span>📜 每日任務（三大類自動生成）</span>
+          <span class="mu-zen-txt">🌙 午夜重置 ${formatCountdownMs(resetInMs)}</span>
+        </div>
+        <div class="mu-list-sub">
+          任務日期：${phase3.dailyQuestsDate ?? '-'}（跨午夜 00:00 自動重置並透過 LocalStorage 保存進度）
+        </div>
+      `;
+
+      const catLabels: Record<string, { text: string; color: string }> = {
+        kill: { text: '⚔️ 殺怪', color: '#f87171' },
+        event: { text: '🌟 清活動', color: '#fbbf24' },
+        collect: { text: '🎒 收集', color: '#38bdf8' },
+      };
+
+      for (const q of phase3.dailyQuests ?? []) {
+        const cat = catLabels[q.category] ?? { text: q.category, color: '#cbd5e1' };
+        const pct = Math.min(100, Math.round((q.progress / Math.max(1, q.target)) * 100));
+        const done = q.progress >= q.target;
+        const rewardItemName = q.rewardItemId ? getItemTemplate(q.rewardItemId).name : '';
+
+        const card = document.createElement('div');
+        card.className = 'mu-dq-card';
+        card.innerHTML = `
+          <div class="mu-dq-head">
+            <span class="mu-dq-cat" style="border-color:${cat.color};color:${cat.color}">${cat.text}</span>
+            <strong>${q.title}</strong>
+            <span class="mu-dq-count">${q.progress}/${q.target}</span>
+          </div>
+          <div class="mu-list-sub">${q.description}</div>
+          <div class="mu-dq-bar"><div class="mu-dq-fill" style="width:${pct}%"></div></div>
+          <div class="mu-dq-foot">
+            <span class="mu-list-sub">獎勵：+${q.rewardExp.toLocaleString()} EXP · +${q.rewardZen.toLocaleString()} Zen${
+              rewardItemName ? ` · ${rewardItemName}×${q.rewardItemQty ?? 1}` : ''
+            }</span>
+          </div>
+        `;
+
+        const claimBtn = document.createElement('button');
+        claimBtn.className = `mu-btn sm ${q.claimed ? 'secondary' : done ? 'success' : 'secondary'}`;
+        claimBtn.textContent = q.claimed ? '✓ 已領取' : done ? '🎁 領取獎勵' : '進行中';
+        claimBtn.disabled = q.claimed || !done;
+        claimBtn.addEventListener('click', () => {
+          const res = claimDailyQuestReward(p, phase3, q.id, Date.now());
+          if (res.ok) {
+            if (res.levelsGained > 0) this.world.recomputeStats();
+            this.world.triggerChaosForgeVfx(true);
+            this.world.markDirty();
+            this.cb.onRefresh();
+          }
+          this.cb.onToast(res.message, res.ok ? 'gold' : 'danger');
+          this.render();
+        });
+        card.querySelector('.mu-dq-foot')!.append(claimBtn);
+        dqSec.append(card);
+      }
+
+      body.append(dqSec);
+      return;
+    }
+
+    if (this.eventsTab === 'blood_castle') {
+      const bcSec = document.createElement('div');
+      bcSec.className = 'mu-section';
+      bcSec.innerHTML = `
+        <div class="mu-section-title">
+          <span>🏰 血色城堡（原版四段目標鏈 3D 副本）</span>
+          <span class="mu-zen-txt">最高通關：${phase3.bloodCastleTierCleared} 階</span>
+        </div>
+        <div class="mu-bc-chain">
+          <span>① 破血色城門</span> → <span>② 清城內魔物</span> → <span>③ 碎水晶雕像</span> → <span>④ 交回大天使武器</span>
+        </div>
+        <div class="mu-list-sub">
+          需持有對應階級「透明披風」（可由瑪雅合成爐鍛造或打怪掉落），限時內交回大天使武器即可領取大量經驗、寶石與昆頓寶盒！
+        </div>
+      `;
+
+      const forgeShortcut = document.createElement('div');
+      forgeShortcut.className = 'mu-card-actions';
+      const craftBtn = document.createElement('button');
+      craftBtn.className = 'mu-btn sm secondary';
+      craftBtn.textContent = '🔥 前往合成爐鍛造透明披風';
+      craftBtn.addEventListener('click', () => {
+        this.chaosTab = 'ticket';
+        this.open('chaos_goblin');
+      });
+      forgeShortcut.append(craftBtn);
+      bcSec.append(forgeShortcut);
+
+      for (const spec of BLOOD_CASTLE_TIERS) {
+        const owned = countTicketsForTier(p, 'blood_castle', spec.tier);
+        const canEnter = owned > 0 && p.level >= spec.reqLevel && !this.world.isInInstance();
+        const row = document.createElement('div');
+        row.className = 'mu-list-row';
+        row.innerHTML = `
+          <div class="mu-list-info">
+            <strong style="color:#fda4af">${spec.label} <span class="mu-list-sub">(Lv.${spec.reqLevel}+)</span></strong>
+            <span class="mu-list-sub">門票：透明披風 +${spec.tier}（持有 ${owned} 張）</span>
+            <span class="mu-list-sub">獎勵：${spec.rewardExp.toLocaleString()} EXP · 寶石×${spec.rewardJewels + 1} · 🎁 昆頓寶盒 +${spec.rewardBoxTier}</span>
+          </div>
+        `;
+        const enterBtn = document.createElement('button');
+        enterBtn.className = `mu-btn sm ${canEnter ? 'danger' : 'secondary'}`;
+        enterBtn.textContent = canEnter ? '⚔️ 進入副本' : owned <= 0 ? '缺門票' : `需 Lv.${spec.reqLevel}`;
+        enterBtn.disabled = !canEnter;
+        enterBtn.addEventListener('click', () => {
+          const res = this.world.enterBloodCastle(spec.tier);
+          if (res.ok) this.close();
+        });
+        row.append(enterBtn);
+        bcSec.append(row);
+      }
+
+      body.append(bcSec);
+      return;
+    }
+
+    // Devil Square tab
+    const dsSec = document.createElement('div');
+    dsSec.className = 'mu-section';
+    dsSec.innerHTML = `
+      <div class="mu-section-title">
+        <span>🔥 惡魔廣場（限時多波次積分 3D 副本）</span>
+        <span class="mu-zen-txt">最高紀錄：${phase3.devilSquareBestScore.toLocaleString()} 分${
+          phase3.devilSquareBestRank ? ` (#${phase3.devilSquareBestRank})` : ''
+        }</span>
+      </div>
+      <div class="mu-list-sub">
+        於 3D 惡魔祭壇抵禦 4 波湧入魔物並累積擊殺積分！結算與 AI 競爭者進行排名比拚（<strong>本機模擬排名，非真人連線</strong>），前兩名加贈昆頓寶盒！
+      </div>
+    `;
+
+    const dsShortcut = document.createElement('div');
+    dsShortcut.className = 'mu-card-actions';
+    const craftDsBtn = document.createElement('button');
+    craftDsBtn.className = 'mu-btn sm secondary';
+    craftDsBtn.textContent = '🔥 前往合成爐鍛造惡魔廣場通行證';
+    craftDsBtn.addEventListener('click', () => {
+      this.chaosTab = 'ticket';
+      this.open('chaos_goblin');
+    });
+    dsShortcut.append(craftDsBtn);
+    dsSec.append(dsShortcut);
+
+    for (const spec of DEVIL_SQUARE_TIERS) {
+      const owned = countTicketsForTier(p, 'devil_square', spec.tier);
+      const canEnter = owned > 0 && p.level >= spec.reqLevel && !this.world.isInInstance();
+      const row = document.createElement('div');
+      row.className = 'mu-list-row';
+      row.innerHTML = `
+        <div class="mu-list-info">
+          <strong style="color:#e9d5ff">${spec.label} <span class="mu-list-sub">(Lv.${spec.reqLevel}+)</span></strong>
+          <span class="mu-list-sub">門票：惡魔廣場通行證 +${spec.tier}（持有 ${owned} 張）</span>
+          <span class="mu-list-sub">獎勵：${spec.rewardExp.toLocaleString()} EXP · 寶石 · 前二名 🎁 昆頓寶盒 +${spec.rewardBoxTier}</span>
+        </div>
+      `;
+      const enterBtn = document.createElement('button');
+      enterBtn.className = `mu-btn sm ${canEnter ? '' : 'secondary'}`;
+      enterBtn.textContent = canEnter ? '🔥 進入廣場' : owned <= 0 ? '缺門票' : `需 Lv.${spec.reqLevel}`;
+      enterBtn.disabled = !canEnter;
+      enterBtn.addEventListener('click', () => {
+        const res = this.world.enterDevilSquare(spec.tier);
+        if (res.ok) this.close();
+      });
+      row.append(enterBtn);
+      dsSec.append(row);
+    }
+
+    body.append(dsSec);
+  }
+
+  private renderInstanceResult(body: HTMLElement): void {
+    const res = this.instanceResult ?? this.world.lastInstanceSummary;
+    if (!res) {
+      body.innerHTML = `<div class="mu-section">尚無副本結算紀錄。</div>`;
+      return;
+    }
+
+    const sec = document.createElement('div');
+    sec.className = 'mu-section';
+    sec.innerHTML = `
+      <div class="mu-result-hero ${res.victory ? 'victory' : 'defeat'}">
+        <div class="mu-result-title">${res.title}</div>
+        <div class="mu-list-sub">${res.subtitle}</div>
+      </div>
+      <div class="mu-result-rewards">
+        <div>✨ 獲得經驗：<strong>+${res.expGained.toLocaleString()} EXP</strong>${res.levelsGained > 0 ? ` (連升 ${res.levelsGained} 級！)` : ''}</div>
+        <div>🪙 獲得金幣：<strong>+${res.zenGained.toLocaleString()} Zen</strong></div>
+        ${
+          res.itemsGranted.length > 0
+            ? `<div>🎁 獲得道具：<strong>${res.itemsGranted.join('、')}</strong></div>`
+            : ''
+        }
+      </div>
+    `;
+
+    if (res.rankings && res.rankings.length > 0) {
+      const rankWrap = document.createElement('div');
+      rankWrap.className = 'mu-rank-table';
+      rankWrap.innerHTML = `
+        <div class="mu-section-title">
+          <span>🏅 惡魔廣場積分排行榜</span>
+          <span class="mu-marquee-tag">【本機模擬排名】</span>
+        </div>
+      `;
+      for (const r of res.rankings) {
+        const row = document.createElement('div');
+        row.className = `mu-rank-row ${r.isPlayer ? 'me' : ''}`;
+        row.innerHTML = `
+          <span class="mu-rank-num">#${r.rank}</span>
+          <span class="mu-rank-name">${r.name} <small>(${r.classLabel})</small></span>
+          <strong class="mu-rank-score">${r.score.toLocaleString()} 分</strong>
+        `;
+        rankWrap.append(row);
+      }
+      sec.append(rankWrap);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'mu-card-actions';
+    const bagBtn = document.createElement('button');
+    bagBtn.className = 'mu-btn sm gold-btn';
+    bagBtn.textContent = '🎒 開啟背包查看寶盒/獎勵';
+    bagBtn.addEventListener('click', () => this.open('inventory'));
+    const okBtn = document.createElement('button');
+    okBtn.className = 'mu-btn sm success';
+    okBtn.textContent = '確認返回';
+    okBtn.addEventListener('click', () => this.close());
+    actions.append(bagBtn, okBtn);
+    sec.append(actions);
     body.append(sec);
   }
 

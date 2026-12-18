@@ -360,6 +360,95 @@ export const MAPS: Record<MapId, MapDef> = {
       ambientTint: 'rgba(250, 204, 21, 0.09)',
     },
   },
+
+  // === Phase 3 Dedicated 3D Instance Arenas ===
+  blood_castle: {
+    id: 'blood_castle',
+    name: '血色城堡',
+    subtitle: 'Blood Castle · 破城門 → 清怪 → 碎雕像 → 交大天使武器',
+    biome: 'blood_castle',
+    width: 1200,
+    height: 1800,
+    walkReqLevel: 1,
+    warpReqLevel: 1,
+    warpCost: 0,
+    spawnX: 600,
+    spawnY: 1470,
+    safeZone: { x: 600, y: 1570, radius: 135 },
+    portals: [],
+    npcs: [
+      {
+        id: 'npc_archangel',
+        name: '大天使使者',
+        title: '交付大天使武器 / 血色城堡守護者',
+        role: 'archangel',
+        x: 600,
+        y: 1555,
+        color: '#fef08a',
+      },
+    ],
+    spots: [],
+    obstacles: [
+      // Bridge side flaming braziers & ruined Gothic pillars lining the Blood Bridge
+      { x: 430, y: 1380, radius: 22, kind: 'brazier', scale: 1.05, variant: 0 },
+      { x: 770, y: 1380, radius: 22, kind: 'brazier', scale: 1.05, variant: 1 },
+      { x: 430, y: 1200, radius: 22, kind: 'pillar', scale: 1.15, variant: 2 },
+      { x: 770, y: 1200, radius: 22, kind: 'pillar', scale: 1.15, variant: 3 },
+      { x: 430, y: 1020, radius: 24, kind: 'brazier', scale: 1.2, variant: 0 },
+      { x: 770, y: 1020, radius: 24, kind: 'brazier', scale: 1.2, variant: 1 },
+      { x: 420, y: 840, radius: 24, kind: 'pillar', scale: 1.2, variant: 0 },
+      { x: 780, y: 840, radius: 24, kind: 'pillar', scale: 1.2, variant: 1 },
+      { x: 420, y: 640, radius: 24, kind: 'brazier', scale: 1.15, variant: 2 },
+      { x: 780, y: 640, radius: 24, kind: 'brazier', scale: 1.15, variant: 3 },
+      { x: 440, y: 420, radius: 24, kind: 'pillar', scale: 1.25, variant: 1 },
+      { x: 760, y: 420, radius: 24, kind: 'pillar', scale: 1.25, variant: 2 },
+    ],
+    palette: {
+      groundBase: '#2a1216',
+      groundAlt: '#1b0b0e',
+      groundAccent: '#7f1d1d',
+      pathColor: '#4a252a',
+      fogColor: 'rgba(55, 10, 18, 0.35)',
+      ambientTint: 'rgba(244, 63, 94, 0.14)',
+    },
+  },
+
+  devil_square: {
+    id: 'devil_square',
+    name: '惡魔廣場',
+    subtitle: 'Devil Square · 限時多波次激戰與積分排名',
+    biome: 'devil_square',
+    width: 1400,
+    height: 1400,
+    walkReqLevel: 1,
+    warpReqLevel: 1,
+    warpCost: 0,
+    spawnX: 700,
+    spawnY: 820,
+    safeZone: { x: 0, y: 0, radius: 0 }, // Full-arena combat!
+    portals: [],
+    npcs: [],
+    spots: [],
+    obstacles: Array.from({ length: 8 }, (_, i) => {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      return {
+        x: Math.round(700 + Math.cos(a) * 445),
+        y: Math.round(700 + Math.sin(a) * 445),
+        radius: 26,
+        kind: i % 2 === 0 ? ('brazier' as const) : ('statue' as const),
+        scale: 1.25,
+        variant: i % 4,
+      };
+    }),
+    palette: {
+      groundBase: '#1d1024',
+      groundAlt: '#120918',
+      groundAccent: '#581c87',
+      pathColor: '#3b1745',
+      fogColor: 'rgba(30, 8, 42, 0.36)',
+      ambientTint: 'rgba(168, 85, 247, 0.14)',
+    },
+  },
 };
 
 export const MAP_ORDER: MapId[] = [

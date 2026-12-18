@@ -603,32 +603,118 @@ reg({
 
 reg({
   id: 'ticket_blood_castle',
-  name: '透明披風 (血色城堡門票)',
+  name: '透明披風 +1 (血色城堡 1 階)',
   category: 'ticket',
-  tier: 3,
+  tier: 1,
   ticketFor: 'blood_castle',
+  ticketTier: 1,
   req: { level: 1 },
   buyPrice: 20000,
   maxDurability: 1,
   color: '#f43f5e',
   accentColor: '#fecdd3',
   iconType: 'ticket',
-  description: '於瑪雅合成爐鍛造的「透明披風」，用於進入經典副本「血色城堡」（第三期開放）。',
+  description: '於瑪雅合成爐鍛造或打怪掉落的「透明披風 +1」，用於進入經典副本「血色城堡」1 階（Lv.1+）。',
 });
 
 reg({
   id: 'ticket_devil_square',
-  name: '惡魔廣場通行證',
+  name: '惡魔廣場通行證 +1',
   category: 'ticket',
-  tier: 3,
+  tier: 1,
   ticketFor: 'devil_square',
+  ticketTier: 1,
   req: { level: 1 },
   buyPrice: 20000,
   maxDurability: 1,
   color: '#a855f7',
   accentColor: '#e9d5ff',
   iconType: 'ticket',
-  description: '於瑪雅合成爐鍛造的「惡魔廣場通行證」，用於挑戰限時波次「惡魔廣場」（第三期開放）。',
+  description: '於瑪雅合成爐鍛造或打怪掉落的「惡魔廣場通行證 +1」，用於挑戰限時波次「惡魔廣場」1 階（Lv.1+）。',
+});
+
+// Higher-tier Event Tickets (+2 ~ +5) for Blood Castle & Devil Square
+const EXTRA_TICKET_TIERS: Array<{ tier: 2 | 3 | 4 | 5; reqLv: number; price: number }> = [
+  { tier: 2, reqLv: 40, price: 35000 },
+  { tier: 3, reqLv: 80, price: 65000 },
+  { tier: 4, reqLv: 150, price: 110000 },
+  { tier: 5, reqLv: 240, price: 180000 },
+];
+
+for (const tt of EXTRA_TICKET_TIERS) {
+  reg({
+    id: `ticket_bc_${tt.tier}`,
+    name: `透明披風 +${tt.tier} (血色城堡 ${tt.tier} 階)`,
+    category: 'ticket',
+    tier: tt.tier,
+    ticketFor: 'blood_castle',
+    ticketTier: tt.tier,
+    req: { level: tt.reqLv },
+    buyPrice: tt.price,
+    maxDurability: 1,
+    color: '#fb7185',
+    accentColor: '#ffe4e6',
+    iconType: 'ticket',
+    description: `血色城堡 ${tt.tier} 階入場門票（建議 Lv.${tt.reqLv}+），可於瑪雅合成爐鍛造或由怪物掉落。`,
+  });
+
+  reg({
+    id: `ticket_ds_${tt.tier}`,
+    name: `惡魔廣場通行證 +${tt.tier}`,
+    category: 'ticket',
+    tier: tt.tier,
+    ticketFor: 'devil_square',
+    ticketTier: tt.tier,
+    req: { level: tt.reqLv },
+    buyPrice: tt.price,
+    maxDurability: 1,
+    color: '#c084fc',
+    accentColor: '#f3e8ff',
+    iconType: 'ticket',
+    description: `惡魔廣場 ${tt.tier} 階入場門票（建議 Lv.${tt.reqLv}+），可於瑪雅合成爐鍛造或由怪物掉落。`,
+  });
+}
+
+// ============================================================================
+// 7.5. Box of Kundun +1 ~ +5 (Golden Invasion & World Boss Drops) + Archangel Relic
+// ============================================================================
+const KUNDUN_BOX_TIERS: Array<{ tier: 1 | 2 | 3 | 4 | 5; gearDesc: string; price: number }> = [
+  { tier: 1, gearDesc: '初階卓越裝備（1~2 詞條）與祝福／靈魂寶石', price: 35000 },
+  { tier: 2, gearDesc: '中初階卓越裝備（1~3 詞條）與高階寶石', price: 65000 },
+  { tier: 3, gearDesc: '中階卓越裝備（必定卓越＋機率幸運）與寶石／洛克之羽', price: 110000 },
+  { tier: 4, gearDesc: '高階卓越裝備（高機率 2~3 詞條）與創造寶石／洛克之羽', price: 180000 },
+  { tier: 5, gearDesc: '頂級卓越神裝（2~3 詞條＋高強化）與創造寶石／神鷹之羽', price: 300000 },
+];
+
+for (const kb of KUNDUN_BOX_TIERS) {
+  reg({
+    id: `box_kundun_${kb.tier}`,
+    name: `昆頓寶盒 +${kb.tier}`,
+    category: 'box',
+    tier: kb.tier + 2,
+    kundunBoxTier: kb.tier,
+    req: { level: 1 },
+    buyPrice: kb.price,
+    maxDurability: 1,
+    color: '#facc15',
+    accentColor: '#fef9c3',
+    iconType: 'kundun_box',
+    description: `擊敗黃金怪或世界 BOSS 掉落的閃耀黃金寶盒！開啟必定獲得${kb.gearDesc}。`,
+  });
+}
+
+reg({
+  id: 'quest_archangel_weapon',
+  name: '大天使聖潔武器',
+  category: 'quest',
+  tier: 5,
+  req: { level: 1 },
+  buyPrice: 0,
+  maxDurability: 1,
+  color: '#fef08a',
+  accentColor: '#ffffff',
+  iconType: 'archangel_weapon',
+  description: '於血色城堡水晶雕像中取回的大天使聖物！請立即交回南側「大天使使者」完成副本結算。',
 });
 
 // ============================================================================

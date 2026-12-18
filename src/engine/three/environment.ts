@@ -77,6 +77,24 @@ export function applyBiomeLightingAndFog(
       hemiLight.groundColor.setHex(0x1e3a5f);
       hemiLight.intensity = 1.2;
       break;
+    case 'blood_castle':
+      scene.background = new THREE.Color(0x1d070c);
+      scene.fog = new THREE.FogExp2(0x280910, 0.018);
+      dirLight.color.setHex(0xfda4af);
+      dirLight.intensity = 2.05;
+      hemiLight.color.setHex(0xf43f5e);
+      hemiLight.groundColor.setHex(0x2e0b12);
+      hemiLight.intensity = 1.0;
+      break;
+    case 'devil_square':
+      scene.background = new THREE.Color(0x12061c);
+      scene.fog = new THREE.FogExp2(0x1b0829, 0.019);
+      dirLight.color.setHex(0xe9d5ff);
+      dirLight.intensity = 1.95;
+      hemiLight.color.setHex(0xc084fc);
+      hemiLight.groundColor.setHex(0x280c1c);
+      hemiLight.intensity = 1.05;
+      break;
     default: // Lorencia grass_fortress (rich dark-fantasy twilight!)
       scene.background = new THREE.Color(0x0d1514);
       scene.fog = new THREE.FogExp2(0x111c19, 0.015);
@@ -120,22 +138,6 @@ export function buildMapEnvironment(map: MapDef): MapEnvironment {
   const szZ = map.safeZone.y * WORLD_SCALE;
   const szR = map.safeZone.radius * WORLD_SCALE;
 
-  const plaza = new THREE.Mesh(
-    new THREE.CircleGeometry(szR * 1.05, 48),
-    new THREE.MeshStandardMaterial({
-      map: getPlazaTexture(),
-      transparent: true,
-      roughness: 0.78,
-      metalness: 0.14,
-      color: map.biome === 'atlans_sea' ? 0x5ec6e6 : map.biome === 'snow_village' ? 0xcbe4f5 : 0xd6cfc7,
-    })
-  );
-  plaza.rotation.x = -Math.PI * 0.5;
-  plaza.position.set(szX, 0.025, szZ);
-  plaza.receiveShadow = true;
-  group.add(plaza);
-
-  // Fortress ring pillars + warm burning torches around safe zone perimeter
   const stoneTex = getStoneWallTextures();
   const stoneMat = new THREE.MeshStandardMaterial({
     map: stoneTex.map,
@@ -143,10 +145,19 @@ export function buildMapEnvironment(map: MapDef): MapEnvironment {
     bumpScale: 0.12,
     roughness: 0.82,
     metalness: 0.12,
-    color: map.biome === 'atlans_sea' ? 0x3b8ca8 : map.biome === 'icarus_sky' ? 0xe2e8f0 : 0x9ca3af,
+    color:
+      map.biome === 'atlans_sea'
+        ? 0x3b8ca8
+        : map.biome === 'icarus_sky'
+          ? 0xe2e8f0
+          : map.biome === 'blood_castle'
+            ? 0x786066
+            : map.biome === 'devil_square'
+              ? 0x584966
+              : 0x9ca3af,
   });
   const trimGoldMat = new THREE.MeshStandardMaterial({
-    color: map.biome === 'atlans_sea' ? 0x38bdf8 : 0xd4af37,
+    color: map.biome === 'atlans_sea' ? 0x38bdf8 : map.biome === 'devil_square' ? 0xc084fc : 0xd4af37,
     metalness: 0.82,
     roughness: 0.25,
   });
@@ -155,46 +166,194 @@ export function buildMapEnvironment(map: MapDef): MapEnvironment {
   const capGeo = new THREE.BoxGeometry(0.86, 0.24, 0.86);
   const glowTex = getGlowSpriteTexture();
 
-  for (let i = 0; i < 8; i++) {
-    // Leave south & east gateways wide open
-    if (i === 2 || i === 0) continue;
-    const a = (i / 8) * Math.PI * 2;
-    const px = szX + Math.cos(a) * (szR * 0.96);
-    const pz = szZ + Math.sin(a) * (szR * 0.96);
-
-    const pMesh = new THREE.Mesh(pillarGeo, stoneMat);
-    pMesh.position.set(px, 1.3, pz);
-    pMesh.castShadow = true;
-    pMesh.receiveShadow = true;
-    group.add(pMesh);
-
-    const cap = new THREE.Mesh(capGeo, trimGoldMat);
-    cap.position.set(px, 2.68, pz);
-    group.add(cap);
-
-    // Torch flame sprite atop pillar (+ real point lights on 2 key pillars for mobile perf!)
-    const flameColor = map.biome === 'atlans_sea' ? 0x38bdf8 : map.biome === 'lost_tower' ? 0xf43f5e : 0xff922b;
-    const sp = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: glowTex,
-        color: flameColor,
-        blending: THREE.AdditiveBlending,
+  if (szR > 0.5) {
+    const plaza = new THREE.Mesh(
+      new THREE.CircleGeometry(szR * 1.05, 48),
+      new THREE.MeshStandardMaterial({
+        map: getPlazaTexture(),
         transparent: true,
-        opacity: 0.92,
+        roughness: 0.78,
+        metalness: 0.14,
+        color: map.biome === 'atlans_sea' ? 0x5ec6e6 : map.biome === 'snow_village' ? 0xcbe4f5 : 0xd6cfc7,
+      })
+    );
+    plaza.rotation.x = -Math.PI * 0.5;
+    plaza.position.set(szX, 0.025, szZ);
+    plaza.receiveShadow = true;
+    group.add(plaza);
+
+    // Fortress ring pillars + warm burning torches around safe zone perimeter
+    if (map.biome !== 'blood_castle') {
+      for (let i = 0; i < 8; i++) {
+        // Leave south & east gateways wide open
+        if (i === 2 || i === 0) continue;
+        const a = (i / 8) * Math.PI * 2;
+        const px = szX + Math.cos(a) * (szR * 0.96);
+        const pz = szZ + Math.sin(a) * (szR * 0.96);
+
+        const pMesh = new THREE.Mesh(pillarGeo, stoneMat);
+        pMesh.position.set(px, 1.3, pz);
+        pMesh.castShadow = true;
+        pMesh.receiveShadow = true;
+        group.add(pMesh);
+
+        const cap = new THREE.Mesh(capGeo, trimGoldMat);
+        cap.position.set(px, 2.68, pz);
+        group.add(cap);
+
+        // Torch flame sprite atop pillar (+ real point lights on 2 key pillars for mobile perf!)
+        const flameColor = map.biome === 'atlans_sea' ? 0x38bdf8 : map.biome === 'lost_tower' ? 0xf43f5e : 0xff922b;
+        const sp = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: glowTex,
+            color: flameColor,
+            blending: THREE.AdditiveBlending,
+            transparent: true,
+            opacity: 0.92,
+            depthWrite: false,
+          })
+        );
+        sp.position.set(px, 3.05, pz);
+        sp.scale.set(1.15, 1.45, 1);
+        group.add(sp);
+
+        let ptLight: THREE.PointLight | undefined;
+        if (i === 1 || i === 5) {
+          ptLight = new THREE.PointLight(flameColor, 4.2, 16, 1.6);
+          ptLight.position.set(px, 3.2, pz);
+          group.add(ptLight);
+        }
+        flames.push({ sprite: sp, light: ptLight, phase: i * 1.3 });
+      }
+    }
+  }
+
+  // 2.5. Dedicated Phase 3 3D Architecture: Blood Castle Bridge & Sanctuary / Devil Square Demon Altar!
+  if (map.biome === 'blood_castle') {
+    const bridgeCenterX = 600 * WORLD_SCALE;
+    const bridgeLen = 1380 * WORLD_SCALE;
+    const bridgeWidth = 320 * WORLD_SCALE;
+
+    // Crimson abyss glowing magma rivers flanking the Blood Bridge
+    const abyssMat = new THREE.MeshBasicMaterial({
+      color: 0x991b1b,
+      transparent: true,
+      opacity: 0.58,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (const side of [-1, 1]) {
+      const abyss = new THREE.Mesh(new THREE.PlaneGeometry(18, bridgeLen + 14), abyssMat);
+      abyss.rotation.x = -Math.PI * 0.5;
+      abyss.position.set(bridgeCenterX + side * (bridgeWidth * 0.5 + 9.2), 0.015, 980 * WORLD_SCALE);
+      group.add(abyss);
+    }
+
+    // Elevated Gothic Bridge Parapets & Glowing Blood-Stone Carpet along center bridge
+    const carpet = new THREE.Mesh(
+      new THREE.PlaneGeometry(bridgeWidth * 0.36, bridgeLen),
+      new THREE.MeshStandardMaterial({
+        color: 0x7f1d1d,
+        emissive: 0x450a0a,
+        emissiveIntensity: 0.45,
+        roughness: 0.65,
+      })
+    );
+    carpet.rotation.x = -Math.PI * 0.5;
+    carpet.position.set(bridgeCenterX, 0.03, 980 * WORLD_SCALE);
+    group.add(carpet);
+
+    // Side stone bridge parapet walls
+    const wallGeo = new THREE.BoxGeometry(0.65, 1.1, bridgeLen);
+    for (const side of [-1, 1]) {
+      const wall = new THREE.Mesh(wallGeo, stoneMat);
+      wall.position.set(bridgeCenterX + side * (bridgeWidth * 0.5 + 0.35), 0.55, 980 * WORLD_SCALE);
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      group.add(wall);
+    }
+
+    // North Crystal Sanctuary Dais at (600, 420)
+    const dais = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.8, 4.4, 0.45, 8),
+      stoneMat
+    );
+    dais.position.set(600 * WORLD_SCALE, 0.22, 420 * WORLD_SCALE);
+    dais.receiveShadow = true;
+    group.add(dais);
+
+    const sanctRune = new THREE.Mesh(
+      new THREE.PlaneGeometry(7.6, 7.6),
+      new THREE.MeshBasicMaterial({
+        map: getRuneRingTexture(),
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.62,
+        blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    sp.position.set(px, 3.05, pz);
-    sp.scale.set(1.15, 1.45, 1);
-    group.add(sp);
+    sanctRune.rotation.x = -Math.PI * 0.5;
+    sanctRune.position.set(600 * WORLD_SCALE, 0.48, 420 * WORLD_SCALE);
+    group.add(sanctRune);
+    npcRunes.push(sanctRune);
+  } else if (map.biome === 'devil_square') {
+    const cx = 700 * WORLD_SCALE;
+    const cz = 700 * WORLD_SCALE;
 
-    let ptLight: THREE.PointLight | undefined;
-    if (i === 1 || i === 5) {
-      ptLight = new THREE.PointLight(flameColor, 4.2, 16, 1.6);
-      ptLight.position.set(px, 3.2, pz);
-      group.add(ptLight);
-    }
-    flames.push({ sprite: sp, light: ptLight, phase: i * 1.3 });
+    // Octagonal Demonic Arena Floor Border Ring
+    const arenaRing = new THREE.Mesh(
+      new THREE.RingGeometry(15.2, 16.8, 8),
+      new THREE.MeshStandardMaterial({
+        color: 0x7e22ce,
+        emissive: 0x581c87,
+        emissiveIntensity: 0.65,
+        roughness: 0.4,
+      })
+    );
+    arenaRing.rotation.x = -Math.PI * 0.5;
+    arenaRing.position.set(cx, 0.04, cz);
+    group.add(arenaRing);
+
+    // Central 3D Demon Altar (惡魔祭壇) with tiered obsidian base & levitating crystal!
+    const altarBase = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.8, 0.55, 8), stoneMat);
+    altarBase.position.set(cx, 0.27, cz);
+    altarBase.receiveShadow = true;
+    group.add(altarBase);
+
+    const altarRune = new THREE.Mesh(
+      new THREE.PlaneGeometry(11.5, 11.5),
+      new THREE.MeshBasicMaterial({
+        map: getRuneRingTexture(),
+        color: 0xef4444,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    altarRune.rotation.x = -Math.PI * 0.5;
+    altarRune.position.set(cx, 0.06, cz);
+    group.add(altarRune);
+    npcRunes.push(altarRune);
+
+    const altarCore = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.95, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0xf43f5e,
+        emissive: 0xef4444,
+        emissiveIntensity: 1.4,
+        roughness: 0.15,
+        metalness: 0.6,
+      })
+    );
+    altarCore.position.set(cx, 2.15, cz);
+    group.add(altarCore);
+    swayProps.push({ obj: altarCore, phase: 0.5, amp: 0.25 });
+
+    const altarLight = new THREE.PointLight(0xf43f5e, 6.0, 22, 1.5);
+    altarLight.position.set(cx, 3.2, cz);
+    group.add(altarLight);
   }
 
   // 3. Atlans Dual-Layer Animated Water Caustics & Volumetric Sunbeam Shafts!

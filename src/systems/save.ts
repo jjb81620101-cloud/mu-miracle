@@ -1,6 +1,11 @@
 import { CLASSES } from '../data/classes';
 import { MAPS } from '../data/maps';
-import type { ClassId, PlayerSaveData, SaveEnvelope } from '../types/game';
+import type {
+  ClassId,
+  Phase3ExtensionState,
+  PlayerSaveData,
+  SaveEnvelope,
+} from '../types/game';
 import { createItemInstance } from './loot';
 import { computeDerivedStats } from './stats';
 
@@ -77,6 +82,8 @@ export function createNewPlayer(classId: ClassId = 'dk', name?: string): PlayerS
       createItemInstance('jewel_chaos', { quantity: 3 }),
       createItemInstance('jewel_creation', { quantity: 1 }),
       createItemInstance(cls.starterSkillBookId, { quantity: 1 }),
+      createItemInstance('ticket_blood_castle', { quantity: 1 }),
+      createItemInstance('ticket_devil_square', { quantity: 1 }),
       createItemInstance('shd_round', { enhanceLevel: 0, hasLuck: true }),
     ],
     storagePagesUnlocked: 1,
@@ -106,7 +113,11 @@ export function createNewPlayer(classId: ClassId = 'dk', name?: string): PlayerS
   return player;
 }
 
-export function createSaveEnvelope(player: PlayerSaveData, now: number = Date.now()): SaveEnvelope {
+export function createSaveEnvelope(
+  player: PlayerSaveData,
+  now: number = Date.now(),
+  phase3State?: Phase3ExtensionState
+): SaveEnvelope {
   const ownedPets = Array.from(
     new Set([
       ...(player.equipment.pet ? [player.equipment.pet.templateId] : []),
@@ -115,10 +126,20 @@ export function createSaveEnvelope(player: PlayerSaveData, now: number = Date.no
         .map((i) => i.templateId),
     ])
   );
+  // Never persist player coordinates inside ephemeral dungeon instances
+  const safePlayer: PlayerSaveData =
+    player.mapId === 'blood_castle' || player.mapId === 'devil_square'
+      ? {
+          ...player,
+          mapId: 'lorencia',
+          x: MAPS.lorencia.spawnX,
+          y: MAPS.lorencia.spawnY,
+        }
+      : player;
   return {
     version: SAVE_SCHEMA_VERSION,
     savedAt: now,
-    player,
+    player: safePlayer,
     extensions: {
       phase2: {
         chaosMachineUnlocked: true,
@@ -126,7 +147,7 @@ export function createSaveEnvelope(player: PlayerSaveData, now: number = Date.no
         ownedPets,
         wingCraftHistory: 0,
       },
-      phase3: {
+      phase3: phase3State ?? {
         dailyQuestProgress: {},
         bloodCastleTierCleared: 0,
         devilSquareBestScore: 0,
@@ -153,7 +174,11 @@ export function deserializeSave(raw: string | null): SaveEnvelope | null {
     if (typeof parsed.version !== 'number' || !parsed.player) return null;
     const p = parsed.player;
     if (!p.classId || !CLASSES[p.classId]) return null;
-    if (!p.mapId || !MAPS[p.mapId]) p.mapId = 'lorencia';
+    if (!p.mapId || !MAPS[p.mapId] || p.mapId === 'blood_castle' || p.mapId === 'devil_square') {
+      p.mapId = 'lorencia';
+      p.x = MAPS.lorencia.spawnX;
+      p.y = MAPS.lorencia.spawnY;
+    }
     if (typeof p.level !== 'number' || p.level < 1) p.level = 1;
     if (p.level > 400) p.level = 400;
     if (!p.stats || typeof p.stats.str !== 'number') {
@@ -215,6 +240,7 @@ export class ThrottledSaveManager {
   private readonly storage: StorageLike;
   private readonly key: string;
   private readonly throttleMs: number;
+  private phase3Provider?: () => Phase3ExtensionState;
 
   constructor(
     storage: StorageLike,
@@ -225,6 +251,10 @@ export class ThrottledSaveManager {
     this.key = key;
     this.throttleMs = throttleMs;
     this.lastSavedAt = -throttleMs;
+  }
+
+  setPhase3Provider(provider: () => Phase3ExtensionState): void {
+    this.phase3Provider = provider;
   }
 
   markDirty(): void {
@@ -247,7 +277,7 @@ export class ThrottledSaveManager {
 
   flushNow(player: PlayerSaveData, now: number = Date.now()): boolean {
     try {
-      const envelope = createSaveEnvelope(player, now);
+      const envelope = createSaveEnvelope(player, now, this.phase3Provider?.());
       this.storage.setItem(this.key, serializeSave(envelope));
       this.dirty = false;
       this.lastSavedAt = now;

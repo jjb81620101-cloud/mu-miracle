@@ -1,3 +1,4 @@
+import { getClassDisplayName } from '../data/classes';
 import { getItemTemplate } from '../data/items';
 import { getMapDef, MAPS } from '../data/maps';
 import { getMonsterTemplate } from '../data/monsters';
@@ -9,9 +10,29 @@ import {
   computeMonsterAttackDamage,
   computePlayerAttackDamage,
 } from '../systems/combat';
+import {
+  ensureDailyQuestsCurrent,
+  recordDailyQuestProgress,
+} from '../systems/dailyQuests';
 import { ExtensionRegistry } from '../systems/extensions';
+import {
+  checkAndConsumeDungeonTicket,
+  createBloodCastleRun,
+  createDevilSquareRun,
+  onBloodCastleCourtyardMonsterKilled,
+  onBloodCastleGateBroken,
+  onBloodCastleStatueShattered,
+  onBloodCastleWeaponPickedUp,
+  recordDevilSquareKill,
+  settleBloodCastleRun,
+  settleDevilSquareRun,
+  tickDevilSquareRun,
+  type BloodCastleRunState,
+  type DevilSquareRunState,
+  type InstanceRewardSummary,
+} from '../systems/instances';
 import { awardExperience, calculateEffectiveExp } from '../systems/leveling';
-import { addItemToInventory, rollMonsterDrops } from '../systems/loot';
+import { addItemToInventory, createItemInstance, rollMonsterDrops } from '../systems/loot';
 import type { ThrottledSaveManager } from '../systems/save';
 import { isSkillLearned } from '../systems/skillBooks';
 import {
@@ -20,6 +41,10 @@ import {
   computeDerivedStats,
   getEquippedWeaponSkillId,
 } from '../systems/stats';
+import {
+  WorldEventManager,
+  type WorldEventAnnouncement,
+} from '../systems/worldEvents';
 import type {
   ActiveBuff,
   DerivedStats,
@@ -29,11 +54,18 @@ import type {
   MonsterSpotDef,
   MonsterTemplate,
   NpcDef,
+  Phase3ExtensionState,
   PlayerSaveData,
   SkillDef,
 } from '../types/game';
 import { FloatingTextPool, ParticlePool, ProjectilePool } from './pools';
 import { AdaptiveQualityController } from './quality';
+
+export type MonsterEventTag =
+  | { kind: 'golden'; hotspotId: string }
+  | { kind: 'world_boss'; bossId: string }
+  | { kind: 'bc_gate' | 'bc_bridge' | 'bc_courtyard' | 'bc_statue' }
+  | { kind: 'ds_wave'; wave: number };
 
 export interface MonsterEntity {
   id: number;
@@ -55,7 +87,7 @@ export interface MonsterEntity {
   attackCooldown: number;
   hitFlash: number;
   deathAnim: number; // 0 = alive, 0..1 = collapsing/dissolving
-  beamTimer: number; // >0 = Hydra / Boss firing 3D laser beam!
+  beamTimer: number; // >0 = Hydra / World Boss firing 3D laser beam!
   beamTargetX: number;
   beamTargetY: number;
   patrolX: number;
@@ -69,6 +101,9 @@ export interface MonsterEntity {
   unstuckAngle: number;
   unstuckTimer: number;
   animPhase: number;
+  eventTag?: MonsterEventTag;
+  noRespawn?: boolean;
+  invulnerable?: boolean;
 }
 
 export interface GroundDropEntity {
@@ -89,6 +124,8 @@ export interface WorldCallbacks {
   onNpcInteract?: (npc: NpcDef) => void;
   onMapChanged?: (map: MapDef) => void;
   onPlayerMutated?: () => void;
+  onAnnouncement?: (ann: WorldEventAnnouncement) => void;
+  onInstanceSettled?: (summary: InstanceRewardSummary) => void;
 }
 
 const MAX_GROUND_DROPS = 50;
@@ -109,6 +146,12 @@ export class GameWorld {
   readonly projectiles = new ProjectilePool(60);
   readonly quality: AdaptiveQualityController;
   readonly extensions = new ExtensionRegistry();
+  readonly worldEvents: WorldEventManager;
+
+  // Phase 3 Active Dungeon Instances
+  bloodCastle: BloodCastleRunState | null = null;
+  devilSquare: DevilSquareRunState | null = null;
+  lastInstanceSummary: InstanceRewardSummary | null = null;
 
   // Player kinematic / combat state
   playerFacing = Math.PI * 0.5;
@@ -134,17 +177,23 @@ export class GameWorld {
   private saveManager?: ThrottledSaveManager;
   private callbacks: WorldCallbacks;
   private ambientTimer = 0;
+  private eventCheckAccum = 0;
+  private dailyResetCheckAccum = 0;
 
   constructor(
     player: PlayerSaveData,
     saveManager?: ThrottledSaveManager,
     callbacks: WorldCallbacks = {},
-    quality?: AdaptiveQualityController
+    quality?: AdaptiveQualityController,
+    initialPhase3?: Phase3ExtensionState
   ) {
     this.player = player;
     this.saveManager = saveManager;
     this.callbacks = callbacks;
     this.quality = quality ?? new AdaptiveQualityController();
+    this.worldEvents = new WorldEventManager(initialPhase3);
+    ensureDailyQuestsCurrent(this.worldEvents.phase3, this.player.level);
+    this.saveManager?.setPhase3Provider(() => this.worldEvents.phase3);
     this.map = getMapDef(player.mapId);
     this.derived = computeDerivedStats(this.player, this.activeBuffs);
     this.player.hp = Math.min(this.derived.maxHp, Math.max(1, this.player.hp));
@@ -152,6 +201,7 @@ export class GameWorld {
     this.cameraX = this.player.x;
     this.cameraY = this.player.y;
     this.populateMapMonsters();
+    this.syncEventMonstersForCurrentMap();
   }
 
   recomputeStats(): void {
@@ -291,7 +341,10 @@ export class GameWorld {
     this.targetMonsterId = null;
     this.pendingNpcId = null;
     this.portalCooldown = 1.6;
+    if (targetMapId !== 'blood_castle') this.bloodCastle = null;
+    if (targetMapId !== 'devil_square') this.devilSquare = null;
     this.populateMapMonsters();
+    this.syncEventMonstersForCurrentMap();
 
     // Arrival golden ring VFX
     this.particles.spawn(
@@ -318,6 +371,450 @@ export class GameWorld {
     this.callbacks.onPlayerMutated?.();
     this.callbacks.onToast?.(`已抵達【${this.map.name}】${this.map.subtitle}`, 'gold');
     return { ok: true };
+  }
+
+  // ============================================================================
+  // Phase 3: Golden Invasion, World Bosses, Blood Castle & Devil Square
+  // ============================================================================
+
+  isInInstance(): boolean {
+    return this.map.id === 'blood_castle' || this.map.id === 'devil_square';
+  }
+
+  private spawnDynamicMonster(
+    templateId: string,
+    x: number,
+    y: number,
+    options: {
+      eventTag?: MonsterEventTag;
+      statScale?: number;
+      levelOverride?: number;
+      noRespawn?: boolean;
+      invulnerable?: boolean;
+      spotRadius?: number;
+      aggroed?: boolean;
+    } = {}
+  ): MonsterEntity {
+    const baseTpl = getMonsterTemplate(templateId);
+    const scale = options.statScale ?? 1;
+    const tpl: MonsterTemplate =
+      scale === 1 && options.levelOverride === undefined
+        ? baseTpl
+        : {
+            ...baseTpl,
+            level: options.levelOverride ?? baseTpl.level,
+            maxHp: Math.max(10, Math.round(baseTpl.maxHp * scale)),
+            atkMin: Math.round(baseTpl.atkMin * Math.pow(scale, 0.72)),
+            atkMax: Math.round(baseTpl.atkMax * Math.pow(scale, 0.72)),
+            defense: Math.round(baseTpl.defense * Math.pow(scale, 0.7)),
+            exp: Math.round(baseTpl.exp * scale),
+            zenMin: Math.round(baseTpl.zenMin * scale),
+            zenMax: Math.round(baseTpl.zenMax * scale),
+          };
+
+    const spot: MonsterSpotDef = {
+      id: `dyn_${this.nextMonsterId}`,
+      name: tpl.name,
+      x,
+      y,
+      radius: options.spotRadius ?? 220,
+      monsterIds: [templateId],
+      count: 1,
+      isBossSpot: tpl.isBoss,
+    };
+
+    const entity: MonsterEntity = {
+      id: this.nextMonsterId++,
+      templateId,
+      template: tpl,
+      spot,
+      x,
+      y,
+      homeX: x,
+      homeY: y,
+      vx: 0,
+      vy: 0,
+      facing: Math.PI * 0.5,
+      hp: tpl.maxHp,
+      maxHp: tpl.maxHp,
+      alive: true,
+      respawnTimer: 0,
+      aiTimer: 0.04,
+      attackCooldown: 0.5,
+      hitFlash: 0,
+      deathAnim: 0,
+      beamTimer: 0,
+      beamTargetX: x,
+      beamTargetY: y,
+      patrolX: x,
+      patrolY: y,
+      patrolWait: 1.5,
+      aggroed: Boolean(options.aggroed),
+      sleeping: false,
+      stuckTimer: 0,
+      lastCheckX: x,
+      lastCheckY: y,
+      unstuckAngle: 0,
+      unstuckTimer: 0,
+      animPhase: Math.random() * Math.PI * 2,
+      eventTag: options.eventTag,
+      noRespawn: options.noRespawn ?? true,
+      invulnerable: options.invulnerable ?? false,
+    };
+    this.monsters.push(entity);
+    return entity;
+  }
+
+  /** Syncs active Golden Monsters & World Bosses into the current open-world map */
+  syncEventMonstersForCurrentMap(): void {
+    if (this.isInInstance()) return;
+
+    // 1. Remove expired Golden Monsters if invasion ended
+    if (!this.worldEvents.goldenInvasionActive) {
+      for (let i = this.monsters.length - 1; i >= 0; i--) {
+        if (this.monsters[i].eventTag?.kind === 'golden') {
+          this.monsters.splice(i, 1);
+        }
+      }
+    } else {
+      const activeGolden = this.worldEvents.getActiveGoldenForMap(this.map.id);
+      for (const hs of activeGolden) {
+        const exists = this.monsters.some(
+          (m) =>
+            m.alive &&
+            m.eventTag?.kind === 'golden' &&
+            m.eventTag.hotspotId === hs.blueprint.id
+        );
+        if (!exists) {
+          this.spawnDynamicMonster(hs.blueprint.templateId, hs.blueprint.x, hs.blueprint.y, {
+            eventTag: { kind: 'golden', hotspotId: hs.blueprint.id },
+            noRespawn: true,
+            spotRadius: 190,
+          });
+          this.particles.spawn(
+            'pillar',
+            hs.blueprint.x,
+            hs.blueprint.y,
+            0,
+            0,
+            34,
+            66,
+            1.1,
+            '#facc15',
+            '#ffffff'
+          );
+        }
+      }
+    }
+
+    // 2. Spawn active World Bosses for current map
+    const activeBosses = this.worldEvents.getActiveWorldBossesForMap(this.map.id);
+    for (const bp of activeBosses) {
+      const exists = this.monsters.some(
+        (m) =>
+          m.alive &&
+          m.eventTag?.kind === 'world_boss' &&
+          m.eventTag.bossId === bp.id
+      );
+      if (!exists) {
+        this.spawnDynamicMonster(bp.templateId, bp.x, bp.y, {
+          eventTag: { kind: 'world_boss', bossId: bp.id },
+          noRespawn: true,
+          spotRadius: 240,
+        });
+        this.particles.spawn('pillar', bp.x, bp.y, 0, 0, 44, 82, 1.3, '#ef4444', '#fde047');
+        this.particles.spawn('ring', bp.x, bp.y, 0, 0, 20, 140, 0.9, '#ef4444', '#facc15');
+      }
+    }
+  }
+
+  triggerGoldenInvasionNow(): WorldEventAnnouncement {
+    const ann = this.worldEvents.triggerGoldenInvasion(Date.now());
+    this.syncEventMonstersForCurrentMap();
+    this.callbacks.onAnnouncement?.(ann);
+    this.markDirty();
+    return ann;
+  }
+
+  triggerWorldBossNow(bossId: string): WorldEventAnnouncement | null {
+    const ann = this.worldEvents.triggerWorldBoss(bossId, Date.now());
+    if (!ann) return null;
+    this.syncEventMonstersForCurrentMap();
+    this.callbacks.onAnnouncement?.(ann);
+    this.markDirty();
+    return ann;
+  }
+
+  navigateToHotspot(
+    mapId: MapId,
+    x: number,
+    y: number,
+    bypassChecks: boolean = false
+  ): { ok: boolean; reason?: string } {
+    if (this.map.id !== mapId) {
+      const res = this.changeMap(mapId, {
+        viaWarp: true,
+        bypassChecks,
+        x: Math.max(120, Math.min(MAPS[mapId].width - 120, x - 90)),
+        y: Math.max(120, Math.min(MAPS[mapId].height - 120, y + 90)),
+      });
+      if (!res.ok) return res;
+    }
+    this.setMoveTarget(x, y);
+    return { ok: true };
+  }
+
+  enterBloodCastle(
+    tier: 1 | 2 | 3 | 4 | 5 = 1,
+    options: { bypassTicket?: boolean } = {}
+  ): { ok: boolean; reason?: string } {
+    if (this.isInInstance()) {
+      return { ok: false, reason: '目前已在活動副本中！' };
+    }
+    if (!options.bypassTicket) {
+      const check = checkAndConsumeDungeonTicket(this.player, 'blood_castle', tier, true);
+      if (!check.ok) {
+        this.callbacks.onToast?.(check.reason ?? '無法進入血色城堡', 'danger');
+        return { ok: false, reason: check.reason };
+      }
+    }
+
+    const retMap = this.map.id;
+    const retX = this.player.x;
+    const retY = this.player.y;
+    const run = createBloodCastleRun(tier, retMap, retX, retY);
+
+    this.changeMap('blood_castle', { bypassChecks: true });
+    this.bloodCastle = run;
+    this.devilSquare = null;
+
+    // Stage 1 setup: Giant 3D Castle Gate + Bridge Undead Vanguard + Sealed Crystal Statue
+    this.spawnDynamicMonster('bc_castle_gate', 600, 1020, {
+      eventTag: { kind: 'bc_gate' },
+      statScale: run.spec.statScale,
+      levelOverride: run.spec.monsterLevel,
+      noRespawn: true,
+    });
+
+    const bridgeCoords: Array<[number, number, string]> = [
+      [540, 1260, 'bc_skeleton_knight'],
+      [660, 1250, 'bc_skeleton_knight'],
+      [560, 1140, 'bc_magic_skeleton'],
+      [640, 1135, 'bc_magic_skeleton'],
+    ];
+    for (const [bx, by, tplId] of bridgeCoords) {
+      this.spawnDynamicMonster(tplId, bx, by, {
+        eventTag: { kind: 'bc_bridge' },
+        statScale: run.spec.statScale,
+        levelOverride: run.spec.monsterLevel,
+        noRespawn: true,
+        spotRadius: 160,
+      });
+    }
+
+    // Crystal Statue sits at north sanctuary, sealed until Stage 3!
+    this.spawnDynamicMonster('bc_crystal_statue', 600, 420, {
+      eventTag: { kind: 'bc_statue' },
+      statScale: run.spec.statScale,
+      levelOverride: run.spec.monsterLevel + 4,
+      noRespawn: true,
+      invulnerable: true,
+    });
+
+    this.callbacks.onAnnouncement?.({
+      kind: 'dungeon',
+      title: `🏰 已進入【${run.spec.label}】`,
+      body: '目標鏈：1.破血色城門 → 2.清城內魔物 → 3.碎水晶雕像 → 4.交回大天使武器！',
+      mapId: 'blood_castle',
+    });
+    this.markDirty();
+    return { ok: true };
+  }
+
+  private spawnBloodCastleCourtyardWave(): void {
+    if (!this.bloodCastle) return;
+    const count = this.bloodCastle.courtyardTarget;
+    for (let i = 0; i < count; i++) {
+      const col = i % 3;
+      const row = Math.floor(i / 3);
+      const cx = 505 + col * 95 + (row % 2) * 18;
+      const cy = 870 - row * 115;
+      const tplId = i % 2 === 0 ? 'bc_skeleton_knight' : 'bc_magic_skeleton';
+      this.spawnDynamicMonster(tplId, cx, cy, {
+        eventTag: { kind: 'bc_courtyard' },
+        statScale: this.bloodCastle.spec.statScale,
+        levelOverride: this.bloodCastle.spec.monsterLevel + 2,
+        noRespawn: true,
+        spotRadius: 180,
+        aggroed: true,
+      });
+      this.particles.spawn('ring', cx, cy, 0, 0, 10, 46, 0.5, '#f43f5e', '#fde047');
+    }
+  }
+
+  deliverBloodCastleWeapon(): boolean {
+    if (!this.bloodCastle || this.bloodCastle.settled) return false;
+    if (this.bloodCastle.stage !== 'deliver_weapon' || !this.bloodCastle.hasArchangelWeapon) {
+      this.callbacks.onToast?.('請先擊碎水晶雕像並拾取【大天使聖潔武器】！', 'info');
+      return false;
+    }
+
+    const summary = settleBloodCastleRun(
+      this.bloodCastle,
+      this.player,
+      this.worldEvents.phase3,
+      true
+    );
+    this.lastInstanceSummary = summary;
+    if (summary.levelsGained > 0) {
+      this.recomputeStats();
+      this.player.hp = this.derived.maxHp;
+      this.player.mp = this.derived.maxMp;
+    }
+
+    // Daily Quest 'event' progress!
+    const newlyDone = recordDailyQuestProgress(
+      this.worldEvents.phase3,
+      'event',
+      1,
+      this.player.level
+    );
+    for (const q of newlyDone) {
+      this.callbacks.onToast?.(`✅ 每日任務完成：【${q.title}】可前往領獎！`, 'green');
+    }
+
+    this.particles.spawn('pillar', this.player.x, this.player.y, 0, 0, 48, 86, 1.3, '#fde047', '#ffffff');
+    const retMap = this.bloodCastle.returnMapId;
+    const retX = this.bloodCastle.returnX;
+    const retY = this.bloodCastle.returnY;
+    this.bloodCastle = null;
+    this.changeMap(retMap, { bypassChecks: true, x: retX, y: retY });
+    this.callbacks.onInstanceSettled?.(summary);
+    this.callbacks.onToast?.(summary.title, 'gold');
+    return true;
+  }
+
+  enterDevilSquare(
+    tier: 1 | 2 | 3 | 4 | 5 = 1,
+    options: { bypassTicket?: boolean } = {}
+  ): { ok: boolean; reason?: string } {
+    if (this.isInInstance()) {
+      return { ok: false, reason: '目前已在活動副本中！' };
+    }
+    if (!options.bypassTicket) {
+      const check = checkAndConsumeDungeonTicket(this.player, 'devil_square', tier, true);
+      if (!check.ok) {
+        this.callbacks.onToast?.(check.reason ?? '無法進入惡魔廣場', 'danger');
+        return { ok: false, reason: check.reason };
+      }
+    }
+
+    const retMap = this.map.id;
+    const retX = this.player.x;
+    const retY = this.player.y;
+    const run = createDevilSquareRun(tier, retMap, retX, retY);
+
+    this.changeMap('devil_square', { bypassChecks: true });
+    this.devilSquare = run;
+    this.bloodCastle = null;
+
+    this.spawnDevilSquareWave(1);
+    this.callbacks.onAnnouncement?.({
+      kind: 'dungeon',
+      title: `🔥 已進入【${run.spec.label}】`,
+      body: '限時多波次怪物湧入！瘋狂擊殺累積積分，挑戰【本機模擬】排名第一！',
+      mapId: 'devil_square',
+    });
+    this.markDirty();
+    return { ok: true };
+  }
+
+  spawnDevilSquareWave(wave: number): void {
+    if (!this.devilSquare) return;
+    const scale = this.devilSquare.spec.statScale * (1 + (wave - 1) * 0.22);
+    const baseLv = this.devilSquare.spec.monsterLevel + (wave - 1) * 3;
+    const count = wave === 4 ? 7 : 6 + wave;
+
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + wave * 0.4;
+      const dist = i === 0 && wave === 4 ? 110 : 210 + (i % 3) * 70;
+      const sx = 700 + Math.cos(a) * dist;
+      const sy = 700 + Math.sin(a) * dist;
+      const tplId =
+        wave === 4 && i === 0
+          ? 'ds_overlord'
+          : wave >= 3 || i % 2 === 1
+            ? 'ds_reaper'
+            : 'ds_vanguard';
+      this.spawnDynamicMonster(tplId, sx, sy, {
+        eventTag: { kind: 'ds_wave', wave },
+        statScale: scale,
+        levelOverride: baseLv,
+        noRespawn: true,
+        spotRadius: 420,
+        aggroed: true,
+      });
+      this.particles.spawn('ring', sx, sy, 0, 0, 12, 54, 0.55, '#c084fc', '#ef4444');
+    }
+
+    this.callbacks.onToast?.(
+      wave === 4
+        ? '👹 最終第 4 波：惡魔廣場領主率軍降臨！'
+        : `🔥 惡魔廣場第 ${wave} 波魔物湧入！`,
+      wave === 4 ? 'danger' : 'gold'
+    );
+  }
+
+  finishDevilSquareNow(): InstanceRewardSummary | null {
+    if (!this.devilSquare || this.devilSquare.settled) return null;
+    const run = this.devilSquare;
+    const classLabel = getClassDisplayName(this.player.classId, this.player.jobTier);
+    const summary = settleDevilSquareRun(
+      run,
+      this.player,
+      classLabel,
+      this.worldEvents.phase3
+    );
+    this.lastInstanceSummary = summary;
+    if (summary.levelsGained > 0) {
+      this.recomputeStats();
+      this.player.hp = this.derived.maxHp;
+      this.player.mp = this.derived.maxMp;
+    }
+
+    const newlyDone = recordDailyQuestProgress(
+      this.worldEvents.phase3,
+      'event',
+      1,
+      this.player.level
+    );
+    for (const q of newlyDone) {
+      this.callbacks.onToast?.(`✅ 每日任務完成：【${q.title}】可前往領獎！`, 'green');
+    }
+
+    const retMap = run.returnMapId;
+    const retX = run.returnX;
+    const retY = run.returnY;
+    this.devilSquare = null;
+    this.changeMap(retMap, { bypassChecks: true, x: retX, y: retY });
+    this.callbacks.onInstanceSettled?.(summary);
+    return summary;
+  }
+
+  exitInstance(): void {
+    if (this.devilSquare && !this.devilSquare.settled) {
+      this.finishDevilSquareNow();
+      return;
+    }
+    if (this.bloodCastle) {
+      const retMap = this.bloodCastle.returnMapId;
+      const retX = this.bloodCastle.returnX;
+      const retY = this.bloodCastle.returnY;
+      settleBloodCastleRun(this.bloodCastle, this.player, this.worldEvents.phase3, false);
+      this.bloodCastle = null;
+      this.changeMap(retMap, { bypassChecks: true, x: retX, y: retY });
+      this.callbacks.onToast?.('已離開血色城堡，返回開放世界。', 'info');
+    }
   }
 
   setMoveTarget(x: number, y: number): void {
@@ -555,7 +1052,7 @@ export class GameWorld {
     let bestDistSq = maxDist * maxDist;
     for (let i = 0; i < this.monsters.length; i++) {
       const m = this.monsters[i];
-      if (!m.alive) continue;
+      if (!m.alive || m.invulnerable) continue;
       const dx = m.x - x;
       const dy = m.y - y;
       const dSq = dx * dx + dy * dy;
@@ -854,6 +1351,10 @@ export class GameWorld {
   }
 
   private applyPlayerHitToMonster(monster: MonsterEntity, skill: SkillDef): void {
+    if (monster.invulnerable) {
+      this.floatingTexts.spawn(monster.x, monster.y - monster.template.radius - 12, '封印保護中', 'miss');
+      return;
+    }
     const res = computePlayerAttackDamage(this.derived, skill, monster.template);
     monster.aggroed = true;
     monster.sleeping = false;
@@ -908,12 +1409,106 @@ export class GameWorld {
     monster.aggroed = false;
     monster.deathAnim = 0.01;
     monster.beamTimer = 0;
-    monster.respawnTimer = monster.template.isBoss ? 18 : 6.5;
+    monster.respawnTimer = monster.noRespawn ? 999999 : monster.template.isBoss ? 18 : 6.5;
     if (this.targetMonsterId === monster.id) {
       this.targetMonsterId = null;
     }
 
     this.player.killsTotal += 1;
+
+    // Daily Quest 'kill' tracking
+    const killDone = recordDailyQuestProgress(
+      this.worldEvents.phase3,
+      'kill',
+      1,
+      this.player.level
+    );
+    for (const q of killDone) {
+      this.callbacks.onToast?.(`✅ 每日任務完成：【${q.title}】可前往領獎！`, 'green');
+    }
+
+    // Phase 3 Event & Dungeon hooks on monster death
+    if (monster.eventTag?.kind === 'golden') {
+      this.worldEvents.markGoldenKilled(monster.eventTag.hotspotId);
+      const evDone = recordDailyQuestProgress(
+        this.worldEvents.phase3,
+        'event',
+        1,
+        this.player.level
+      );
+      for (const q of evDone) {
+        this.callbacks.onToast?.(`✅ 每日任務完成：【${q.title}】可前往領獎！`, 'green');
+      }
+      this.callbacks.onToast?.(
+        `🐉 擊敗黃金怪【${monster.template.name}】！掉落閃耀昆頓寶盒！`,
+        'gold'
+      );
+    } else if (monster.eventTag?.kind === 'world_boss') {
+      this.worldEvents.markWorldBossDefeated(monster.eventTag.bossId);
+      const evDone = recordDailyQuestProgress(
+        this.worldEvents.phase3,
+        'event',
+        1,
+        this.player.level
+      );
+      for (const q of evDone) {
+        this.callbacks.onToast?.(`✅ 每日任務完成：【${q.title}】可前往領獎！`, 'green');
+      }
+      this.callbacks.onToast?.(
+        `👑 討伐世界 BOSS【${monster.template.name}】成功！已進入下次刷新倒數！`,
+        'gold'
+      );
+    } else if (monster.eventTag?.kind === 'bc_gate' && this.bloodCastle) {
+      if (onBloodCastleGateBroken(this.bloodCastle)) {
+        this.particles.spawn('pillar', monster.x, monster.y, 0, 0, 52, 95, 1.1, '#f97316', '#fde047');
+        this.particles.spawn('ring', monster.x, monster.y, 0, 0, 20, 150, 0.85, '#ef4444', '#ffffff');
+        this.spawnBloodCastleCourtyardWave();
+        this.callbacks.onToast?.(
+          `⚔️ 血色城門已摧毀！階段 2/4：肅清城內 ${this.bloodCastle.courtyardTarget} 隻血色魔物！`,
+          'gold'
+        );
+      }
+    } else if (monster.eventTag?.kind === 'bc_courtyard' && this.bloodCastle) {
+      const { stageAdvanced } = onBloodCastleCourtyardMonsterKilled(this.bloodCastle);
+      if (stageAdvanced) {
+        // Unlock Crystal Statue!
+        const statue = this.monsters.find((m) => m.eventTag?.kind === 'bc_statue' && m.alive);
+        if (statue) {
+          statue.invulnerable = false;
+          this.particles.spawn('pillar', statue.x, statue.y, 0, 0, 44, 86, 1.2, '#38bdf8', '#fef08a');
+        }
+        this.callbacks.onToast?.(
+          '💎 城內魔物已清剿！階段 3/4：前往北側擊碎「水晶雕像」！',
+          'gold'
+        );
+      }
+    } else if (monster.eventTag?.kind === 'bc_statue' && this.bloodCastle) {
+      if (onBloodCastleStatueShattered(this.bloodCastle)) {
+        this.particles.spawn('pillar', monster.x, monster.y, 0, 0, 56, 110, 1.4, '#fef08a', '#ffffff');
+        this.particles.spawn('ring', monster.x, monster.y, 0, 0, 18, 165, 0.95, '#38bdf8', '#fde047');
+        const relic = createItemInstance('quest_archangel_weapon');
+        this.drops.push({
+          id: this.nextDropId++,
+          x: monster.x,
+          y: monster.y + 34,
+          item: relic,
+          beamColor: '#fef08a',
+          beamStrength: 2.8,
+          label: '⚔️ 大天使聖潔武器',
+          age: 0,
+          maxAge: 180,
+        });
+        this.callbacks.onToast?.(
+          '✨ 水晶雕像已碎裂！階段 4/4：拾取「大天使聖潔武器」並交回南側大天使使者！',
+          'gold'
+        );
+      }
+    } else if (monster.eventTag?.kind === 'ds_wave' && this.devilSquare) {
+      const pts = recordDevilSquareKill(this.devilSquare, Boolean(monster.template.isBoss));
+      if (pts > 0) {
+        this.floatingTexts.spawn(monster.x, monster.y - 44, `+${pts} 分`, 'crit');
+      }
+    }
 
     // On-kill Excellent HP / MP recovery
     if (this.derived.hpOnKillRatio > 0) {
@@ -1013,10 +1608,34 @@ export class GameWorld {
       this.player.zen += drop.zen;
       this.floatingTexts.spawn(drop.x, drop.y - 16, `+${drop.zen} Zen`, 'loot');
       this.drops.splice(index, 1);
+      const colDone = recordDailyQuestProgress(
+        this.worldEvents.phase3,
+        'collect',
+        1,
+        this.player.level
+      );
+      for (const q of colDone) {
+        this.callbacks.onToast?.(`✅ 每日任務完成：【${q.title}】可前往領獎！`, 'green');
+      }
       this.markDirty();
       return true;
     }
     if (drop.item) {
+      if (drop.item.templateId === 'quest_archangel_weapon' && this.bloodCastle) {
+        onBloodCastleWeaponPickedUp(this.bloodCastle);
+        addItemToInventory(this.player, drop.item);
+        this.floatingTexts.spawn(drop.x, drop.y - 24, '⚔️ 獲得大天使武器！', 'loot');
+        this.drops.splice(index, 1);
+        this.callbacks.onToast?.(
+          '✨ 已取得【大天使聖潔武器】！請返回南側交回「大天使使者」完成通關！',
+          'gold'
+        );
+        if (this.player.autoSettings.autoHunt) {
+          this.moveTarget = { x: 600, y: 1520 };
+        }
+        this.markDirty();
+        return true;
+      }
       const tpl = getItemTemplate(drop.item.templateId);
       if (tpl.category === 'quest') {
         recordQuestTokenCollected(this.player, drop.item.templateId);
@@ -1028,6 +1647,15 @@ export class GameWorld {
       }
       this.floatingTexts.spawn(drop.x, drop.y - 16, `獲得 ${drop.label}`, 'loot');
       this.drops.splice(index, 1);
+      const colDone = recordDailyQuestProgress(
+        this.worldEvents.phase3,
+        'collect',
+        1,
+        this.player.level
+      );
+      for (const q of colDone) {
+        this.callbacks.onToast?.(`✅ 每日任務完成：【${q.title}】可前往領獎！`, 'green');
+      }
       this.markDirty();
       return true;
     }
@@ -1162,7 +1790,79 @@ export class GameWorld {
     this.cameraX += (this.player.x - this.cameraX) * camLerp;
     this.cameraY += (this.player.y - this.cameraY) * camLerp;
 
-    // Extension tick + throttled save flush
+    // Extension tick + Phase 3 Event Timers, Daily Midnight Reset & Dungeon Timers
+    this.eventCheckAccum += dt;
+    if (this.eventCheckAccum >= 1.0) {
+      this.eventCheckAccum = 0;
+      const notices = this.worldEvents.tick(Date.now());
+      if (notices.length > 0) {
+        this.syncEventMonstersForCurrentMap();
+        for (const n of notices) {
+          this.callbacks.onAnnouncement?.(n);
+          this.callbacks.onToast?.(n.title, n.kind === 'world_boss' ? 'danger' : 'gold');
+        }
+        this.markDirty();
+      } else if (!this.isInInstance()) {
+        this.syncEventMonstersForCurrentMap();
+      }
+    }
+
+    this.dailyResetCheckAccum += dt;
+    if (this.dailyResetCheckAccum >= 10.0) {
+      this.dailyResetCheckAccum = 0;
+      const check = ensureDailyQuestsCurrent(this.worldEvents.phase3, this.player.level, Date.now());
+      if (check.didReset) {
+        this.callbacks.onToast?.('🌙 午夜已過，每日任務已自動重置！', 'gold');
+        this.markDirty();
+      }
+    }
+
+    // Active Blood Castle instance simulation
+    if (this.bloodCastle && !this.bloodCastle.settled) {
+      this.bloodCastle.elapsedSec += dt;
+      this.bloodCastle.timeRemainingSec = Math.max(0, this.bloodCastle.timeRemainingSec - dt);
+
+      // Auto-deliver Archangel Weapon when player walks near Archangel NPC!
+      if (this.bloodCastle.stage === 'deliver_weapon' && this.bloodCastle.hasArchangelWeapon) {
+        const npc = this.map.npcs.find((n) => n.role === 'archangel');
+        if (npc) {
+          const dx = this.player.x - npc.x;
+          const dy = this.player.y - npc.y;
+          if (dx * dx + dy * dy <= 115 * 115) {
+            this.deliverBloodCastleWeapon();
+            return;
+          }
+        }
+      }
+
+      if (this.bloodCastle.timeRemainingSec <= 0) {
+        const run = this.bloodCastle;
+        const summary = settleBloodCastleRun(run, this.player, this.worldEvents.phase3, false);
+        this.lastInstanceSummary = summary;
+        this.bloodCastle = null;
+        this.changeMap(run.returnMapId, { bypassChecks: true, x: run.returnX, y: run.returnY });
+        this.callbacks.onInstanceSettled?.(summary);
+        return;
+      }
+    }
+
+    // Active Devil Square instance simulation
+    if (this.devilSquare && !this.devilSquare.settled) {
+      const aliveCount = this.monsters.filter((m) => m.alive).length;
+      const { shouldSpawnNextWave, timeExpired } = tickDevilSquareRun(
+        this.devilSquare,
+        dt,
+        aliveCount
+      );
+      if (shouldSpawnNextWave) {
+        this.spawnDevilSquareWave(this.devilSquare.wave);
+      }
+      if (timeExpired || (this.devilSquare.wave >= this.devilSquare.maxWaves && aliveCount === 0 && this.devilSquare.waveTimerSec >= 2.5)) {
+        this.finishDevilSquareNow();
+        return;
+      }
+    }
+
     this.extensions.emitTick(dt, {
       player: this.player,
       mapId: this.map.id,
@@ -1265,6 +1965,35 @@ export class GameWorld {
       }
     }
 
+    // 2.5. Smart Blood Castle 4-stage Auto-Hunt objective navigation!
+    if (this.bloodCastle && !this.bloodCastle.settled) {
+      if (this.bloodCastle.stage === 'deliver_weapon') {
+        if (this.bloodCastle.hasArchangelWeapon) {
+          this.moveTarget = { x: 600, y: 1525 };
+          return;
+        }
+        const relicDrop = this.drops.find((d) => d.item?.templateId === 'quest_archangel_weapon');
+        if (relicDrop) {
+          this.moveTarget = { x: relicDrop.x, y: relicDrop.y };
+          return;
+        }
+      } else if (this.bloodCastle.stage === 'shatter_statue') {
+        const statue = this.monsters.find((m) => m.eventTag?.kind === 'bc_statue' && m.alive && !m.invulnerable);
+        if (statue) {
+          this.targetMonsterId = statue.id;
+          return;
+        }
+      } else if (this.bloodCastle.stage === 'break_gate') {
+        const nearest = this.findNearestAliveMonster(this.player.x, this.player.y, 450);
+        if (nearest) {
+          this.targetMonsterId = nearest.id;
+          return;
+        }
+        this.moveTarget = { x: 600, y: 1090 };
+        return;
+      }
+    }
+
     // 3. Acquire nearest monster, or navigate toward nearest monster spot
     const current = this.targetMonsterId
       ? this.monsters.find((m) => m.id === this.targetMonsterId && m.alive)
@@ -1343,6 +2072,7 @@ export class GameWorld {
         if (m.deathAnim > 0 && m.deathAnim < 1) {
           m.deathAnim = Math.min(1, m.deathAnim + dt * 1.45);
         }
+        if (m.noRespawn) continue;
         m.respawnTimer -= dt;
         if (m.respawnTimer <= 0) {
           m.alive = true;
@@ -1362,6 +2092,14 @@ export class GameWorld {
       if (m.hitFlash > 0) m.hitFlash = Math.max(0, m.hitFlash - dt);
       if (m.beamTimer > 0) m.beamTimer = Math.max(0, m.beamTimer - dt);
       if (m.attackCooldown > 0) m.attackCooldown = Math.max(0, m.attackCooldown - dt);
+
+      // Stationary Blood Castle objectives (Castle Gate & Crystal Statue) never move or attack
+      if (m.template.isObjective) {
+        m.vx = 0;
+        m.vy = 0;
+        m.sleeping = false;
+        continue;
+      }
 
       const dxP = this.player.x - m.x;
       const dyP = this.player.y - m.y;
@@ -1488,11 +2226,30 @@ export class GameWorld {
 
   private executeMonsterAttack(m: MonsterEntity): void {
     const res = computeMonsterAttackDamage(m.template, this.derived);
-    if (m.template.bodyStyle === 'hydra' || m.template.bodyStyle === 'ice_queen' || m.template.bodyStyle === 'phoenix') {
-      // Dramatic 3D laser / hydro-beam attack (Mu_sea.wmv Sea Demon Hydra tribute!)
-      m.beamTimer = 0.52;
+    const budget = this.quality.getProfile().particleBudgetRatio;
+    if (
+      m.template.bodyStyle === 'hydra' ||
+      m.template.bodyStyle === 'ice_queen' ||
+      m.template.bodyStyle === 'phoenix' ||
+      m.template.bodyStyle === 'ice_golem' ||
+      m.template.bodyStyle === 'kundun'
+    ) {
+      // Dramatic 3D laser / hydro-beam / frost-beam / Kundun dark-beam attack!
+      m.beamTimer = 0.56;
       m.beamTargetX = this.player.x;
       m.beamTargetY = this.player.y;
+      if (m.template.isWorldBoss) {
+        const ringColor =
+          m.template.bodyStyle === 'ice_golem'
+            ? '#38bdf8'
+            : m.template.bodyStyle === 'kundun'
+              ? '#ef4444'
+              : '#22d3ee';
+        this.particles.spawn('ring', m.x, m.y, 0, 0, 20, 155, 0.65, ringColor, '#ffffff', 0, 0, budget);
+        if (m.template.bodyStyle === 'kundun') {
+          this.particles.spawn('pillar', this.player.x, this.player.y, 0, 0, 30, 56, 0.55, '#ef4444', '#f59e0b', 0, 0, budget);
+        }
+      }
     }
     if (m.template.attackRange > 80) {
       const a = Math.atan2(this.player.y - m.y, this.player.x - m.x);
@@ -1633,7 +2390,12 @@ export class GameWorld {
         0,
         budget
       );
-    } else if (this.map.biome === 'lost_tower' || this.map.biome === 'dungeon_crypt') {
+    } else if (
+      this.map.biome === 'lost_tower' ||
+      this.map.biome === 'dungeon_crypt' ||
+      this.map.biome === 'blood_castle' ||
+      this.map.biome === 'devil_square'
+    ) {
       this.particles.spawn(
         'spark',
         rx,
@@ -1643,7 +2405,13 @@ export class GameWorld {
         3,
         0.5,
         1.8,
-        this.map.biome === 'lost_tower' ? '#f97316' : '#a855f7',
+        this.map.biome === 'blood_castle'
+          ? '#f43f5e'
+          : this.map.biome === 'devil_square'
+            ? '#c084fc'
+            : this.map.biome === 'lost_tower'
+              ? '#f97316'
+              : '#a855f7',
         '#fef08a',
         0,
         0,
@@ -1681,6 +2449,24 @@ export class GameWorld {
   ): { x: number; y: number } {
     let nx = Math.max(54, Math.min(this.map.width - 54, x + dx));
     let ny = Math.max(54, Math.min(this.map.height - 54, y + dy));
+
+    // Blood Castle bridge rails & closed Castle Gate physical barrier!
+    if (this.map.id === 'blood_castle') {
+      nx = Math.max(465, Math.min(735, nx));
+      ny = Math.max(330, Math.min(1630, ny));
+      if (this.bloodCastle && !this.bloodCastle.gateBroken && y >= 1040 && ny < 1072) {
+        ny = 1072;
+      }
+    } else if (this.map.id === 'devil_square') {
+      // Octagonal arena bounds around Demon Altar (center 700,700, radius 470)
+      const dxC = nx - 700;
+      const dyC = ny - 700;
+      const dC = Math.hypot(dxC, dyC);
+      if (dC > 465) {
+        nx = 700 + (dxC / dC) * 465;
+        ny = 700 + (dyC / dC) * 465;
+      }
+    }
 
     const obs = this.map.obstacles;
     for (let i = 0; i < obs.length; i++) {

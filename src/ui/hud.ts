@@ -1,19 +1,28 @@
 import { getClassDisplayName } from '../data/classes';
 import { getSkillDef } from '../data/skills';
 import type { GameWorld } from '../engine/world';
+import { countClaimableDailyQuests } from '../systems/dailyQuests';
+import {
+  computeDevilSquareRankings,
+  getBloodCastleStageObjectiveText,
+} from '../systems/instances';
 import { expRequiredForLevel, MAX_NORMAL_LEVEL } from '../systems/leveling';
 import { checkSkillRequirements } from '../systems/stats';
+import {
+  formatCountdownMs,
+  type WorldEventAnnouncement,
+} from '../systems/worldEvents';
 import type { ClassId } from '../types/game';
 import { renderMinimapCanvas } from './minimap';
-import { PanelManager, type ModalType } from './panels';
+import { PanelManager, type EventsTabType, type ModalType } from './panels';
 
 const SIMULATED_MARQUEE = [
-  '歡迎來到《MU奇蹟》第二期養成循環！前往「🔥合成」開啟瑪雅哥布林合成爐！',
-  '一～三代翅膀鏈：瑪雅武器 → 一代 → (洛克之羽)二代 → (神鷹之羽)三代，依職業確定產出！',
-  '五大經典寵物/坐騎登場：守護天使、小惡魔、彩雲獸、恐龍獸(可飛天空之城)、炎狼獸，永不損毀！',
-  '擊敗怪物掉落職業技能書，於背包點擊學習即可解鎖招牌與進階奧義！',
-  'Lv.150 可於冰風谷祭司賽維娜接取二轉任務，Lv.400 晉升三轉大師解鎖三分支天賦樹！',
-  '模擬公告：勇者 [聖騎士阿瑞斯] 於瑪雅合成爐成功鍛造【三代・暴風之翼】！',
+  '歡迎來到《MU奇蹟》第三期世界熱點！點擊上方「活動倒數面板」或「🌟活動」掌握黃金入侵、世界 BOSS 與副本！',
+  '黃金怪入侵定時於多地圖刷新黃金哥布林／泰坦／黃金龍／蜥蜴王，擊殺必掉昆頓寶盒 +1~+5！',
+  '世界 BOSS 冰霜巨魔／九頭蛇／魔王昆頓定時降臨，開啟昆頓寶盒必定獲得卓越裝備與高階寶石／羽毛！',
+  '經典血色城堡四段目標鏈重做：破城門 → 清怪 → 碎水晶雕像 → 交回大天使武器！',
+  '惡魔廣場限時多波次激戰登場！與【本機模擬】勇者比拚積分排名贏取昆頓寶盒！',
+  '每日任務（殺怪／清活動／收集）自動生成並於每日午夜自動重置，完成立即領獎！',
 ];
 
 export class GameHud {
@@ -43,10 +52,21 @@ export class GameHud {
   private mpPotCountEl!: HTMLElement;
   private autoBtnEl!: HTMLButtonElement;
   private statBadgeEl!: HTMLElement;
+  private eventBadgeEl!: HTMLElement;
   private skillSlotEls: HTMLButtonElement[] = [];
   private skillBarEl!: HTMLElement;
 
+  // Phase 3 HUD Countdown Panel, Announcement & Active Instance Banner
+  private cdGoldenEl!: HTMLElement;
+  private cdBossEl!: HTMLElement;
+  private cdDungeonEl!: HTMLElement;
+  private cdDailyEl!: HTMLElement;
+  private instanceBannerEl!: HTMLElement;
+  private announcementEl!: HTMLElement;
+  private announcementTimer = 0;
+
   private lastSkillKey = '';
+  private lastInstanceBannerKey = '';
   private marqueeIndex = 0;
   private marqueeTimer = 0;
   private hudSyncTimer = 0;
@@ -88,6 +108,14 @@ export class GameHud {
         <span class="mu-marquee-tag">【本機模擬】</span>
         <span id="hud-marquee-text">${SIMULATED_MARQUEE[0]}</span>
       </div>
+      <div class="mu-event-countdown" id="hud-event-countdown" aria-label="活動倒數面板">
+        <button class="mu-cd-chip" id="cd-golden" title="黃金怪入侵">🐉 黃金 --:--</button>
+        <button class="mu-cd-chip" id="cd-boss" title="世界 BOSS">👑 BOSS --:--</button>
+        <button class="mu-cd-chip" id="cd-dungeon" title="血色城堡 / 惡魔廣場">🏰 副本 可入場</button>
+        <button class="mu-cd-chip" id="cd-daily" title="每日任務">📜 每日 0/3</button>
+      </div>
+      <div class="mu-instance-banner" id="hud-instance-banner" style="display:none"></div>
+      <div class="mu-announcement-banner" id="hud-announcement" style="display:none"></div>
     `;
 
     // 2. Toast stack
@@ -100,10 +128,11 @@ export class GameHud {
     bottom.innerHTML = `
       <div class="mu-nav-strip">
         <button class="mu-nav-btn" id="nav-auto">⚡掛機</button>
-        <button class="mu-nav-btn" id="nav-char">⚔️角色<span class="mu-badge-dot" id="hud-stat-dot" style="display:none">0</span></button>
+        <button class="mu-nav-btn" id="nav-char">⚔角色<span class="mu-badge-dot" id="hud-stat-dot" style="display:none">0</span></button>
         <button class="mu-nav-btn" id="nav-inv">🎒背包</button>
         <button class="mu-nav-btn" id="nav-enh">💎強化</button>
         <button class="mu-nav-btn chaos" id="nav-chaos">🔥合成</button>
+        <button class="mu-nav-btn event" id="nav-events">🌟活動<span class="mu-badge-dot" id="hud-event-dot" style="display:none">!</span></button>
         <button class="mu-nav-btn" id="nav-warp">🌀傳送</button>
         <button class="mu-nav-btn" id="nav-shop">🛒商店</button>
       </div>
@@ -152,6 +181,12 @@ export class GameHud {
     this.mapTagEl = topWrap.querySelector('#hud-map-tag')!;
     this.marqueeTextEl = topWrap.querySelector('#hud-marquee-text')!;
     this.miniCanvas = topWrap.querySelector('#hud-minimap-canvas')!;
+    this.cdGoldenEl = topWrap.querySelector('#cd-golden')!;
+    this.cdBossEl = topWrap.querySelector('#cd-boss')!;
+    this.cdDungeonEl = topWrap.querySelector('#cd-dungeon')!;
+    this.cdDailyEl = topWrap.querySelector('#cd-daily')!;
+    this.instanceBannerEl = topWrap.querySelector('#hud-instance-banner')!;
+    this.announcementEl = topWrap.querySelector('#hud-announcement')!;
 
     this.hpFillEl = bottom.querySelector('#orb-hp-fill')!;
     this.hpTextEl = bottom.querySelector('#orb-hp-text')!;
@@ -163,6 +198,7 @@ export class GameHud {
     this.mpPotCountEl = bottom.querySelector('#cnt-pot-mp')!;
     this.autoBtnEl = bottom.querySelector('#nav-auto')!;
     this.statBadgeEl = bottom.querySelector('#hud-stat-dot')!;
+    this.eventBadgeEl = bottom.querySelector('#hud-event-dot')!;
     this.skillBarEl = bottom.querySelector('#hud-skill-bar')!;
 
     this.panels = new PanelManager(this.modalHost, this.world, {
@@ -174,10 +210,15 @@ export class GameHud {
     // Wire events
     topWrap.querySelector('#hud-hero-chip')!.addEventListener('click', () => this.toggleModal('character'));
     topWrap.querySelector('#hud-minimap-btn')!.addEventListener('click', () => this.toggleModal('minimap'));
+    this.cdGoldenEl.addEventListener('click', () => this.openEventsTab('hotspots'));
+    this.cdBossEl.addEventListener('click', () => this.openEventsTab('hotspots'));
+    this.cdDungeonEl.addEventListener('click', () => this.openEventsTab('blood_castle'));
+    this.cdDailyEl.addEventListener('click', () => this.openEventsTab('daily'));
     bottom.querySelector('#nav-char')!.addEventListener('click', () => this.toggleModal('character'));
     bottom.querySelector('#nav-inv')!.addEventListener('click', () => this.toggleModal('inventory'));
     bottom.querySelector('#nav-enh')!.addEventListener('click', () => this.toggleModal('enhance'));
     bottom.querySelector('#nav-chaos')!.addEventListener('click', () => this.toggleModal('chaos_goblin'));
+    bottom.querySelector('#nav-events')!.addEventListener('click', () => this.openEventsTab('hotspots'));
     bottom.querySelector('#nav-warp')!.addEventListener('click', () => this.toggleModal('teleport'));
     bottom.querySelector('#nav-shop')!.addEventListener('click', () => this.toggleModal('shop'));
     bottom.querySelector('#btn-auto-cfg')!.addEventListener('click', () => this.toggleModal('auto_config'));
@@ -215,6 +256,18 @@ export class GameHud {
     this.syncNow();
   }
 
+  openEventsTab(tab: EventsTabType): void {
+    this.panels.eventsTab = tab;
+    this.panels.open('events');
+  }
+
+  showAnnouncement(ann: WorldEventAnnouncement): void {
+    this.announcementEl.style.display = 'block';
+    this.announcementEl.className = `mu-announcement-banner ${ann.kind}`;
+    this.announcementEl.innerHTML = `<strong>${ann.title}</strong><span>${ann.body}</span>`;
+    this.announcementTimer = 5.5;
+  }
+
   toggleModal(modal: Exclude<ModalType, null>): void {
     if (this.panels.activeModal === modal) {
       this.panels.close();
@@ -240,6 +293,13 @@ export class GameHud {
       this.marqueeTimer = 0;
       this.marqueeIndex = (this.marqueeIndex + 1) % SIMULATED_MARQUEE.length;
       this.marqueeTextEl.textContent = SIMULATED_MARQUEE[this.marqueeIndex];
+    }
+
+    if (this.announcementTimer > 0) {
+      this.announcementTimer -= dt;
+      if (this.announcementTimer <= 0) {
+        this.announcementEl.style.display = 'none';
+      }
     }
 
     // Throttle DOM HUD updates to ~12Hz for buttery 60fps Canvas rendering
@@ -306,6 +366,9 @@ export class GameHud {
       this.statBadgeEl.style.display = 'none';
     }
 
+    // Phase 3 Event Countdown Strip & Active Instance Objective Banner
+    this.syncEventCountdownAndInstanceBanner();
+
     // Skill bar slots (rebuild only if skill list changes)
     const slots = this.world.getActiveSkillSlots();
     const skillKey = `${p.classId}:${slots.join(',')}`;
@@ -319,6 +382,107 @@ export class GameHud {
     renderMinimapCanvas(this.miniCanvas, this.world, false);
     if (this.panels.bigMinimapCanvas) {
       renderMinimapCanvas(this.panels.bigMinimapCanvas, this.world, true);
+    }
+  }
+
+  private syncEventCountdownAndInstanceBanner(): void {
+    const now = Date.now();
+    const summary = this.world.worldEvents.getHudSummary(now);
+    const phase3 = this.world.worldEvents.phase3;
+    const claimable = countClaimableDailyQuests(phase3);
+    const dailyTotal = phase3.dailyQuests?.length ?? 3;
+    const dailyDone = (phase3.dailyQuests ?? []).filter((q) => q.progress >= q.target).length;
+
+    // 1. Golden Invasion chip
+    this.cdGoldenEl.classList.toggle('active-gold', summary.goldenActive);
+    this.cdGoldenEl.textContent = summary.goldenActive
+      ? `🐉 黃金入侵 ${summary.goldenRemainingAlive}隻 (${formatCountdownMs(summary.goldenRemainingMs)})`
+      : `🐉 黃金 ${formatCountdownMs(summary.goldenNextInMs)}`;
+
+    // 2. World Boss chip
+    this.cdBossEl.classList.toggle('active-danger', summary.nextWorldBoss.active);
+    this.cdBossEl.textContent = summary.nextWorldBoss.active
+      ? `👑 ${summary.nextWorldBoss.blueprint.name} 已降臨!`
+      : `👑 BOSS ${formatCountdownMs(summary.nextWorldBoss.inMs)}`;
+
+    // 3. Dungeon Opening Reminder chip
+    this.cdDungeonEl.classList.toggle('active-purple', summary.dungeonOpenNow);
+    this.cdDungeonEl.textContent = summary.dungeonOpenNow
+      ? `🏰 副本開放 ${formatCountdownMs(summary.dungeonNextOpenInMs)}`
+      : `🏰 下場 ${formatCountdownMs(summary.dungeonNextOpenInMs)}`;
+
+    // 4. Daily Quest chip + Event Nav dot
+    this.cdDailyEl.classList.toggle('active-green', claimable > 0);
+    this.cdDailyEl.textContent =
+      claimable > 0 ? `📜 每日可領 (${claimable})` : `📜 每日 ${dailyDone}/${dailyTotal}`;
+
+    const badgeTotal = claimable + (summary.goldenActive ? 1 : 0);
+    if (badgeTotal > 0) {
+      this.eventBadgeEl.style.display = 'flex';
+      this.eventBadgeEl.textContent = claimable > 0 ? String(claimable) : '!';
+    } else {
+      this.eventBadgeEl.style.display = 'none';
+    }
+
+    // 5. Active Instance Objective Banner (Blood Castle / Devil Square)
+    if (this.world.bloodCastle && !this.world.bloodCastle.settled) {
+      const bc = this.world.bloodCastle;
+      const obj = getBloodCastleStageObjectiveText(bc);
+      const timeTxt = formatCountdownMs(bc.timeRemainingSec * 1000);
+      const key = `bc:${bc.stage}:${bc.courtyardKills}:${bc.hasArchangelWeapon}:${timeTxt}`;
+      if (key !== this.lastInstanceBannerKey) {
+        this.lastInstanceBannerKey = key;
+        this.instanceBannerEl.style.display = 'flex';
+        this.instanceBannerEl.innerHTML = `
+          <div class="mu-inst-info">
+            <div class="mu-inst-title">🏰 ${bc.spec.label} · ⏱ ${timeTxt}</div>
+            <div class="mu-inst-step">${obj.label}</div>
+            <div class="mu-inst-detail">${obj.detail}</div>
+          </div>
+          <div class="mu-inst-actions">
+            ${
+              bc.stage === 'deliver_weapon' && bc.hasArchangelWeapon
+                ? `<button class="mu-btn sm success" id="btn-bc-deliver">交回武器</button>`
+                : ''
+            }
+            <button class="mu-btn sm secondary" id="btn-inst-exit">離開</button>
+          </div>
+        `;
+        this.instanceBannerEl.querySelector('#btn-bc-deliver')?.addEventListener('click', () => {
+          this.world.setMoveTarget(600, 1525);
+          this.world.deliverBloodCastleWeapon();
+        });
+        this.instanceBannerEl.querySelector('#btn-inst-exit')?.addEventListener('click', () => {
+          this.world.exitInstance();
+        });
+      }
+    } else if (this.world.devilSquare && !this.world.devilSquare.settled) {
+      const ds = this.world.devilSquare;
+      const timeTxt = formatCountdownMs(ds.timeRemainingSec * 1000);
+      const classLabel = getClassDisplayName(this.world.player.classId, this.world.player.jobTier);
+      const ranks = computeDevilSquareRankings(ds, this.world.player.name, classLabel);
+      const myRank = ranks.find((r) => r.isPlayer)?.rank ?? 1;
+      const key = `ds:${ds.wave}:${ds.score}:${myRank}:${timeTxt}`;
+      if (key !== this.lastInstanceBannerKey) {
+        this.lastInstanceBannerKey = key;
+        this.instanceBannerEl.style.display = 'flex';
+        this.instanceBannerEl.innerHTML = `
+          <div class="mu-inst-info">
+            <div class="mu-inst-title">🔥 ${ds.spec.label} · 第 ${ds.wave}/${ds.maxWaves} 波 · ⏱ ${timeTxt}</div>
+            <div class="mu-inst-step">積分：${ds.score.toLocaleString()} 分 ｜ 擊殺：${ds.kills} ｜ 目前第 ${myRank} 名 (本機模擬)</div>
+          </div>
+          <div class="mu-inst-actions">
+            <button class="mu-btn sm" id="btn-ds-settle">提前結算</button>
+          </div>
+        `;
+        this.instanceBannerEl.querySelector('#btn-ds-settle')?.addEventListener('click', () => {
+          this.world.finishDevilSquareNow();
+        });
+      }
+    } else if (this.lastInstanceBannerKey !== '') {
+      this.lastInstanceBannerKey = '';
+      this.instanceBannerEl.style.display = 'none';
+      this.instanceBannerEl.innerHTML = '';
     }
   }
 

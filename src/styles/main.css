@@ -201,13 +201,13 @@ body,
   margin-right: 4px;
 }
 
-/* ==================== TOAST STACK (Positioned cleanly below top bar & marquee!) ==================== */
+/* ==================== TOAST STACK (Positioned cleanly above bottom HUD, zero top overlap!) ==================== */
 .mu-toast-stack {
   position: fixed;
-  top: calc(max(6px, env(safe-area-inset-top)) + 138px);
+  bottom: calc(max(10px, env(safe-area-inset-bottom)) + 162px);
   left: 50%;
   transform: translateX(-50%);
-  width: min(330px, 88vw);
+  width: min(340px, 90vw);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -269,8 +269,8 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
-  padding: 0 2px;
+  gap: 3px;
+  padding: 0 1px;
 }
 
 .mu-nav-btn {
@@ -280,7 +280,7 @@ body,
   border: 1px solid rgba(212, 175, 55, 0.42);
   border-radius: 7px;
   color: #e2e8f0;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
   padding: 5px 1px;
   cursor: pointer;
@@ -295,6 +295,12 @@ body,
 .mu-nav-btn.chaos {
   background: linear-gradient(180deg, #581c87, #3b0764);
   border-color: rgba(250, 204, 21, 0.72);
+  color: #fef08a;
+}
+
+.mu-nav-btn.event {
+  background: linear-gradient(180deg, #7c2d12, #431407);
+  border-color: rgba(251, 191, 36, 0.85);
   color: #fef08a;
 }
 
@@ -1093,4 +1099,284 @@ body,
   gap: 4px;
   text-align: center;
   font-size: 11px;
+}
+
+/* ==================== PHASE 3: EVENT COUNTDOWN PANEL, INSTANCE BANNER & DAILY QUESTS ==================== */
+.mu-event-countdown {
+  pointer-events: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  max-width: calc(100vw - 114px);
+}
+
+.mu-cd-chip {
+  background: rgba(10, 14, 26, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  border-radius: 6px;
+  color: #e2e8f0;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 3px 6px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.mu-cd-chip.active-gold {
+  background: linear-gradient(90deg, rgba(120, 53, 15, 0.92), rgba(66, 32, 6, 0.9));
+  border-color: #facc15;
+  color: #fef08a;
+  box-shadow: 0 0 8px rgba(250, 204, 21, 0.4);
+}
+
+.mu-cd-chip.active-danger {
+  background: linear-gradient(90deg, rgba(127, 29, 29, 0.92), rgba(69, 10, 10, 0.9));
+  border-color: #f87171;
+  color: #fecaca;
+  box-shadow: 0 0 8px rgba(244, 63, 94, 0.42);
+}
+
+.mu-cd-chip.active-purple {
+  border-color: rgba(192, 132, 252, 0.65);
+  color: #e9d5ff;
+}
+
+.mu-cd-chip.active-green {
+  background: rgba(20, 83, 45, 0.9);
+  border-color: #4ade80;
+  color: #bbf7d0;
+}
+
+.mu-instance-banner {
+  pointer-events: auto;
+  margin-top: 2px;
+  background: linear-gradient(135deg, rgba(45, 10, 22, 0.94), rgba(18, 12, 32, 0.94));
+  border: 1.5px solid rgba(250, 204, 21, 0.72);
+  border-radius: 9px;
+  padding: 6px 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.7);
+}
+
+.mu-inst-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mu-inst-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: #fde047;
+}
+
+.mu-inst-step {
+  font-size: 11px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.mu-inst-detail {
+  font-size: 10px;
+  color: #cbd5e1;
+}
+
+.mu-inst-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mu-announcement-banner {
+  pointer-events: none;
+  margin-top: 2px;
+  background: linear-gradient(90deg, rgba(120, 53, 15, 0.95), rgba(30, 12, 42, 0.95));
+  border: 1.5px solid #facc15;
+  border-radius: 8px;
+  padding: 5px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 10.5px;
+  color: #fef08a;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.7);
+}
+
+.mu-announcement-banner.world_boss {
+  background: linear-gradient(90deg, rgba(127, 29, 29, 0.95), rgba(30, 10, 24, 0.95));
+  border-color: #f87171;
+  color: #fecaca;
+}
+
+.mu-btn.gold-btn {
+  background: linear-gradient(180deg, #eab308, #b45309);
+  border-color: #fef08a;
+  color: #fffbeb;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+}
+
+.mu-kundun-reveal {
+  background: linear-gradient(135deg, rgba(113, 63, 18, 0.92), rgba(24, 30, 48, 0.94));
+  border: 1.5px solid #facc15;
+  border-radius: 9px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #fef08a;
+}
+
+.mu-dq-card {
+  background: rgba(12, 17, 30, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 9px;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mu-dq-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.mu-dq-cat {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid;
+  white-space: nowrap;
+}
+
+.mu-dq-count {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 800;
+  color: #fde047;
+  font-variant-numeric: tabular-nums;
+}
+
+.mu-dq-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.9);
+  overflow: hidden;
+}
+
+.mu-dq-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #22c55e, #facc15);
+  transition: width 0.25s ease;
+}
+
+.mu-dq-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mu-bc-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: rgba(50, 12, 22, 0.85);
+  border: 1px solid rgba(244, 63, 94, 0.55);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fecdd3;
+}
+
+.mu-result-hero {
+  border-radius: 10px;
+  padding: 12px;
+  text-align: center;
+  border: 1.5px solid #facc15;
+  background: linear-gradient(135deg, rgba(113, 63, 18, 0.55), rgba(15, 23, 42, 0.9));
+}
+
+.mu-result-hero.defeat {
+  border-color: #f87171;
+  background: linear-gradient(135deg, rgba(127, 29, 29, 0.55), rgba(15, 23, 42, 0.9));
+}
+
+.mu-result-title {
+  font-size: 15px;
+  font-weight: 900;
+  color: #fef08a;
+  margin-bottom: 4px;
+}
+
+.mu-result-rewards {
+  background: rgba(12, 18, 32, 0.88);
+  border: 1px solid rgba(212, 175, 55, 0.32);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.mu-rank-table {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mu-rank-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  font-size: 11.5px;
+}
+
+.mu-rank-row.me {
+  background: linear-gradient(90deg, rgba(113, 63, 18, 0.72), rgba(30, 41, 59, 0.92));
+  border-color: #facc15;
+  color: #fef08a;
+}
+
+.mu-rank-num {
+  font-weight: 900;
+  width: 24px;
+  color: #fbbf24;
+}
+
+.mu-rank-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mu-rank-score {
+  color: #4ade80;
+  font-variant-numeric: tabular-nums;
+}
+
+.mu-pill.danger {
+  background: rgba(127, 29, 29, 0.85);
+  border-color: #f87171;
+  color: #fecaca;
 }

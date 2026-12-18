@@ -38,26 +38,35 @@ export function createMonsterRig(tpl: MonsterTemplate): MonsterRig {
     tpl.bodyStyle === 'bahamut' ||
     tpl.bodyStyle === 'dragon_bud' ||
     tpl.bodyStyle === 'drakan' ||
-    tpl.bodyStyle === 'phoenix';
+    tpl.bodyStyle === 'phoenix' ||
+    tpl.bodyStyle === 'golden_dragon' ||
+    tpl.bodyStyle === 'golden_lizard';
   const scaleTex = useScales ? getMonsterScaleTextures() : null;
 
+  const isGolden = Boolean(tpl.isGolden);
   const primaryMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(tpl.colorPrimary),
+    color: new THREE.Color(isGolden ? '#ffd700' : tpl.colorPrimary),
     map: scaleTex?.map ?? null,
     bumpMap: scaleTex?.bumpMap ?? null,
     bumpScale: useScales ? 0.12 : 0,
-    roughness: useScales ? 0.30 : tpl.isBoss ? 0.36 : 0.52,
-    metalness: tpl.bodyStyle === 'death_knight' || tpl.bodyStyle === 'skeleton' ? 0.72 : useScales ? 0.38 : 0.25,
-    emissive: new THREE.Color(tpl.glowColor ?? '#000000'),
-    emissiveIntensity: tpl.isBoss ? 0.18 : 0.05,
+    roughness: isGolden ? 0.16 : useScales ? 0.30 : tpl.isBoss ? 0.36 : 0.52,
+    metalness: isGolden
+      ? 0.92
+      : tpl.bodyStyle === 'death_knight' || tpl.bodyStyle === 'skeleton'
+        ? 0.72
+        : useScales
+          ? 0.38
+          : 0.25,
+    emissive: new THREE.Color(isGolden ? '#f59e0b' : tpl.glowColor ?? '#000000'),
+    emissiveIntensity: isGolden ? 0.42 : tpl.isWorldBoss ? 0.32 : tpl.isBoss ? 0.18 : 0.05,
   });
 
   const secondaryMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(tpl.colorSecondary),
-    roughness: 0.30,
-    metalness: 0.62,
-    emissive: new THREE.Color(tpl.glowColor ?? tpl.colorSecondary),
-    emissiveIntensity: tpl.isBoss ? 0.38 : 0.16,
+    color: new THREE.Color(isGolden ? '#fef08a' : tpl.colorSecondary),
+    roughness: isGolden ? 0.14 : 0.30,
+    metalness: isGolden ? 0.95 : 0.62,
+    emissive: new THREE.Color(isGolden ? '#fde047' : tpl.glowColor ?? tpl.colorSecondary),
+    emissiveIntensity: isGolden ? 0.65 : tpl.isBoss ? 0.38 : 0.16,
   });
 
   const eyeMat = new THREE.MeshBasicMaterial({
@@ -162,9 +171,9 @@ export function createMonsterRig(tpl: MonsterTemplate): MonsterRig {
     }
 
     case 'hydra': {
-      // COLOSSAL DEEP-SEA HYDRA / NINE-HEADED HYDRA BOSS (Mu_sea.wmv tribute!)
-      const isNine = tpl.id === 'nine_head_hydra';
-      const scale = isNine ? 1.25 : 1.08;
+      // COLOSSAL DEEP-SEA HYDRA / NINE-HEADED HYDRA / WORLD BOSS HYDRA
+      const isNine = tpl.id === 'nine_head_hydra' || tpl.id === 'wb_hydra';
+      const scale = tpl.isWorldBoss ? 1.48 : isNine ? 1.25 : 1.08;
       heightOffset = 4.2 * scale;
       body.scale.setScalar(scale);
 
@@ -413,8 +422,16 @@ export function createMonsterRig(tpl: MonsterTemplate): MonsterRig {
 
     case 'dragon_bud':
     case 'drakan':
-    case 'phoenix': {
-      const scale = tpl.bodyStyle === 'phoenix' ? 1.55 : tpl.bodyStyle === 'drakan' ? 1.25 : 0.78;
+    case 'phoenix':
+    case 'golden_dragon': {
+      const scale =
+        tpl.bodyStyle === 'phoenix'
+          ? 1.55
+          : tpl.bodyStyle === 'golden_dragon'
+            ? 1.48
+            : tpl.bodyStyle === 'drakan'
+              ? 1.25
+              : 0.78;
       heightOffset = 2.6 * scale;
       body.scale.setScalar(scale);
 
@@ -474,9 +491,326 @@ export function createMonsterRig(tpl: MonsterTemplate): MonsterRig {
       break;
     }
 
+    case 'bc_gate': {
+      // MASSIVE FORTIFIED BLOOD CASTLE FORTRESS GATE spanning the 3D Bridge!
+      heightOffset = 5.2;
+      const gateStone = new THREE.MeshStandardMaterial({
+        color: 0x44363a,
+        roughness: 0.85,
+        metalness: 0.2,
+      });
+      const ironMat = new THREE.MeshStandardMaterial({
+        color: 0x27272a,
+        roughness: 0.32,
+        metalness: 0.88,
+        emissive: 0x991b1b,
+        emissiveIntensity: 0.35,
+      });
+
+      // Twin side watchtowers
+      for (const s of [-1, 1]) {
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(1.8, 4.8, 1.8), gateStone);
+        tower.position.set(s * 4.5, 2.4, 0);
+        tower.castShadow = true;
+        tower.receiveShadow = true;
+        body.add(tower);
+
+        const spire = new THREE.Mesh(new THREE.ConeGeometry(1.3, 1.8, 4), ironMat);
+        spire.position.set(s * 4.5, 5.5, 0);
+        spire.rotation.y = Math.PI * 0.25;
+        body.add(spire);
+      }
+
+      // Massive top battlements arch
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(10.6, 1.35, 1.5), gateStone);
+      lintel.position.set(0, 4.15, 0);
+      lintel.castShadow = true;
+      body.add(lintel);
+
+      // Fortified double oak-and-iron doors + glowing crimson seal bars
+      const doorSlab = new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.6, 0.55), primaryMat);
+      doorSlab.position.set(0, 1.8, 0);
+      doorSlab.castShadow = true;
+      body.add(doorSlab);
+
+      for (let b = -3; b <= 3; b++) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.5, 0.72), ironMat);
+        bar.position.set(b * 1.0, 1.8, 0);
+        body.add(bar);
+      }
+      // Glowing crimson seal emblem at center of gate
+      const seal = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.14, 8, 20), secondaryMat);
+      seal.position.set(0, 2.0, 0.38);
+      body.add(seal);
+      break;
+    }
+
+    case 'bc_statue': {
+      // LUMINOUS FACETED ANGELIC CRYSTAL STATUE enclosing the Archangel Weapon!
+      heightOffset = 5.0;
+      const crystalMat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.95,
+        roughness: 0.12,
+        metalness: 0.45,
+        transparent: true,
+        opacity: 0.86,
+      });
+      const goldCoreMat = new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        emissive: 0xfacc15,
+        emissiveIntensity: 1.5,
+        roughness: 0.12,
+        metalness: 0.92,
+      });
+
+      const ped = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.75, 0.9, 8), secondaryMat);
+      ped.position.y = 0.45;
+      body.add(ped);
+
+      const obelisk = new THREE.Mesh(new THREE.OctahedronGeometry(1.35, 0), crystalMat);
+      obelisk.scale.set(0.95, 2.2, 0.95);
+      obelisk.position.y = 2.65;
+      obelisk.castShadow = true;
+      body.add(obelisk);
+
+      // Golden Archangel Sword levitating inside the crystal!
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.1, 0.1), goldCoreMat);
+      blade.position.y = 2.65;
+      const hilt = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.16, 0.16), goldCoreMat);
+      hilt.position.y = 1.95;
+      body.add(blade, hilt);
+
+      // Sculpted crystal wings flanking the statue
+      for (const s of [-1, 1]) {
+        const wing = new THREE.Mesh(new THREE.ConeGeometry(0.75, 2.4, 4), crystalMat);
+        wing.position.set(s * 1.45, 2.85, -0.2);
+        wing.rotation.z = -s * 0.65;
+        wing.scale.set(0.65, 1.0, 0.25);
+        body.add(wing);
+      }
+      break;
+    }
+
+    case 'ice_golem': {
+      // WORLD BOSS: FROST GOLEM (冰霜巨魔) — Towering jagged crystal-ice colossus!
+      const scale = 1.78;
+      heightOffset = 2.65 * scale;
+      body.scale.setScalar(scale);
+
+      const iceCrystalMat = new THREE.MeshStandardMaterial({
+        color: 0x7dd3fc,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 0.72,
+        roughness: 0.15,
+        metalness: 0.35,
+      });
+
+      const legs: THREE.Group[] = [];
+      for (const s of [-1, 1]) {
+        const leg = new THREE.Group();
+        leg.position.set(s * 0.32, 0.92, 0);
+        const lMesh = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), primaryMat);
+        lMesh.scale.set(0.75, 1.45, 0.8);
+        lMesh.position.y = -0.45;
+        lMesh.castShadow = true;
+        leg.add(lMesh);
+        body.add(leg);
+        legs.push(leg);
+      }
+      animParts.legs = legs;
+
+      const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(0.68, 1), primaryMat);
+      torso.position.y = 1.42;
+      torso.scale.set(1.22, 1.15, 0.92);
+      torso.castShadow = true;
+      body.add(torso);
+
+      // Glowing Frost Core embedded in chest
+      const core = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.26, 0),
+        new THREE.MeshBasicMaterial({ color: 0xe0f2fe })
+      );
+      core.position.set(0, 1.44, 0.56);
+      body.add(core);
+
+      // Jagged glacial crystal shoulders
+      for (const s of [-1, 1]) {
+        const sh = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.95, 5), iceCrystalMat);
+        sh.position.set(s * 0.78, 1.85, 0);
+        sh.rotation.z = -s * 0.45;
+        sh.castShadow = true;
+        body.add(sh);
+      }
+
+      const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), iceCrystalMat);
+      head.position.y = 2.12;
+      body.add(head);
+
+      for (const s of [-1, 1]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), eyeMat);
+        eye.position.set(s * 0.12, 2.14, 0.25);
+        body.add(eye);
+      }
+
+      // 3D Cyan Frost Beam
+      const beamGroup = new THREE.Group();
+      beamGroup.position.set(0, 2.4, 0.7);
+      const beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.28, 0.42, 1, 10, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.78,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      beam.rotation.x = Math.PI * 0.5;
+      beam.position.z = 0.5;
+      beamGroup.add(beam);
+      beamGroup.visible = false;
+      group.add(beamGroup);
+      animParts.beamGroup = beamGroup;
+      break;
+    }
+
+    case 'kundun': {
+      // WORLD BOSS: LORD KUNDUN (魔王昆頓) — Iconic dark-crimson & gold demon overlord!
+      const scale = 1.9;
+      heightOffset = 2.75 * scale;
+      body.scale.setScalar(scale);
+
+      const goldTrim = new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.65,
+        metalness: 0.9,
+        roughness: 0.2,
+      });
+
+      // Floating dark demon robe & armored torso
+      const robe = new THREE.Mesh(new THREE.ConeGeometry(0.62, 1.45, 8), primaryMat);
+      robe.position.y = 0.85;
+      robe.castShadow = true;
+      body.add(robe);
+
+      const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.34, 0.78, 8), primaryMat);
+      chest.position.y = 1.56;
+      chest.castShadow = true;
+      body.add(chest);
+
+      // Ornate horned demon shoulders & floating golden abyssal halo
+      for (const s of [-1, 1]) {
+        const pauldron = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), goldTrim);
+        pauldron.position.set(s * 0.56, 1.84, 0);
+        body.add(pauldron);
+      }
+
+      const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.26, 1), primaryMat);
+      head.position.y = 2.15;
+      body.add(head);
+
+      // Curved Demon Horns + Crown
+      for (const s of [-1, 1]) {
+        const horn = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.62, 5), goldTrim);
+        horn.position.set(s * 0.24, 2.46, 0);
+        horn.rotation.z = -s * 0.55;
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 6), eyeMat);
+        eye.position.set(s * 0.1, 2.18, 0.22);
+        body.add(horn, eye);
+      }
+
+      // Flapping Demon Overlord Wings!
+      const makeDemonWing = (side: -1 | 1) => {
+        const pivot = new THREE.Group();
+        pivot.position.set(side * 0.36, 1.72, -0.22);
+        const wingMesh = new THREE.Mesh(
+          new THREE.ConeGeometry(0.95, 1.85, 3),
+          new THREE.MeshStandardMaterial({
+            color: 0x7f1d1d,
+            emissive: 0xef4444,
+            emissiveIntensity: 0.55,
+            roughness: 0.3,
+            side: THREE.DoubleSide,
+          })
+        );
+        wingMesh.position.set(side * 0.78, 0.12, -0.14);
+        wingMesh.rotation.z = -side * 1.38;
+        wingMesh.scale.set(1.0, 1.0, 0.12);
+        pivot.add(wingMesh);
+        body.add(pivot);
+        return pivot;
+      };
+      animParts.leftWing = makeDemonWing(-1);
+      animParts.rightWing = makeDemonWing(1);
+
+      // Towering Kundun Demon Scepter
+      const wArm = new THREE.Group();
+      wArm.position.set(0.58, 1.65, 0.12);
+      const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 2.2, 6), goldTrim);
+      staff.position.set(0, 0.1, 0.22);
+      staff.rotation.x = 0.35;
+      const orb = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.22, 0),
+        new THREE.MeshBasicMaterial({ color: 0xef4444 })
+      );
+      orb.position.set(0, 1.15, 0.58);
+      wArm.add(staff, orb);
+      body.add(wArm);
+      animParts.weaponArm = wArm;
+
+      // 3D Crimson Hell-Beam
+      const beamGroup = new THREE.Group();
+      beamGroup.position.set(0, 2.6, 0.75);
+      const outer = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.45, 1, 10, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: 0xef4444,
+          transparent: true,
+          opacity: 0.78,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      outer.rotation.x = Math.PI * 0.5;
+      outer.position.z = 0.5;
+      const core = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.12, 0.16, 1, 8, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: 0xfde047,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      core.rotation.x = Math.PI * 0.5;
+      core.position.z = 0.5;
+      beamGroup.add(outer, core);
+      beamGroup.visible = false;
+      group.add(beamGroup);
+      animParts.beamGroup = beamGroup;
+      break;
+    }
+
     default: {
-      // Humanoid / Armored Demon / Skeleton / Bull / Yeti / Ice Queen / Gorgon / Death Knight / Balrog
-      const scale = tpl.isBoss ? 1.42 : tpl.bodyStyle === 'death_knight' || tpl.bodyStyle === 'yeti' ? 1.15 : 0.96;
+      // Humanoid / Armored Demon / Skeleton / Bull / Yeti / Ice Queen / Gorgon / Death Knight / Balrog / Golden Goblin / Golden Titan / Golden Lizard
+      const scale =
+        tpl.bodyStyle === 'golden_titan'
+          ? 1.56
+          : tpl.bodyStyle === 'golden_lizard'
+            ? 1.48
+            : tpl.bodyStyle === 'golden_goblin'
+              ? 1.18
+              : tpl.isBoss
+                ? 1.42
+                : tpl.bodyStyle === 'death_knight' || tpl.bodyStyle === 'yeti'
+                  ? 1.15
+                  : 0.96;
       heightOffset = 2.45 * scale;
       body.scale.setScalar(scale);
 
@@ -542,20 +876,21 @@ export function createMonsterRig(tpl: MonsterTemplate): MonsterRig {
     }
   }
 
-  // Boss glowing aura sprite behind torso
-  if (tpl.isBoss) {
+  // Boss / Golden Monster glowing aura sprite behind torso
+  if (tpl.isBoss || tpl.isGolden) {
     const aura = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: getGlowSpriteTexture(),
-        color: new THREE.Color(tpl.glowColor ?? '#f97316'),
+        color: new THREE.Color(tpl.isGolden ? '#facc15' : tpl.glowColor ?? '#f97316'),
         transparent: true,
-        opacity: 0.42,
+        opacity: tpl.isGolden ? 0.65 : tpl.isWorldBoss ? 0.58 : 0.42,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
     aura.position.y = heightOffset * 0.48;
-    aura.scale.set(3.2, 3.2, 1);
+    const auraScale = tpl.isWorldBoss ? 4.8 : tpl.isGolden ? 4.0 : 3.2;
+    aura.scale.set(auraScale, auraScale, 1);
     body.add(aura);
   }
 
@@ -564,8 +899,8 @@ export function createMonsterRig(tpl: MonsterTemplate): MonsterRig {
     body,
     primaryMat,
     secondaryMat,
-    baseEmissiveHex: new THREE.Color(tpl.glowColor ?? '#000000').getHex(),
-    baseEmissiveInt: tpl.isBoss ? 0.28 : 0.06,
+    baseEmissiveHex: new THREE.Color(tpl.isGolden ? '#f59e0b' : tpl.glowColor ?? '#000000').getHex(),
+    baseEmissiveInt: tpl.isGolden ? 0.44 : tpl.isWorldBoss ? 0.34 : tpl.isBoss ? 0.28 : 0.06,
     animParts,
     heightOffset,
   };

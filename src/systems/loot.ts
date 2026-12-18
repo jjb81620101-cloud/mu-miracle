@@ -95,10 +95,11 @@ export interface GroundDropSpec {
 
 export function getDropBeamVisual(item: ItemInstance): { color: string; strength: number } {
   const tpl = getItemTemplate(item.templateId);
-  if (tpl.category === 'quest') return { color: '#f59e0b', strength: 2.2 };
+  if (tpl.category === 'box') return { color: '#facc15', strength: 2.6 };
+  if (tpl.category === 'quest') return { color: '#f59e0b', strength: 2.4 };
   if (tpl.category === 'material') return { color: '#38bdf8', strength: 2.2 };
   if (tpl.category === 'skillbook') return { color: '#06b6d4', strength: 2.0 };
-  if (tpl.category === 'ticket') return { color: '#c084fc', strength: 1.8 };
+  if (tpl.category === 'ticket') return { color: '#c084fc', strength: 1.9 };
   if (tpl.category === 'jewel') return { color: '#e879f9', strength: 2.0 };
   if (item.excellentAffixes.length > 0) return { color: '#22c55e', strength: 2.2 };
   if (item.enhanceLevel >= 3 || item.hasLuck) return { color: '#38bdf8', strength: 1.3 };
@@ -133,6 +134,66 @@ export function rollMonsterDrops(
     beamStrength: 0,
     label: `${finalZen.toLocaleString()} Zen`,
   });
+
+  // 1.5. Phase 3: Guaranteed Box of Kundun (+1 ~ +5) for Golden Monsters & World Bosses!
+  if ((monster.isGolden || monster.isWorldBoss) && monster.kundunBoxTier) {
+    const boxId = `box_kundun_${monster.kundunBoxTier}`;
+    const boxItem = createItemInstance(boxId);
+    const boxTpl = getItemTemplate(boxId);
+    drops.push({
+      item: boxItem,
+      beamColor: '#facc15',
+      beamStrength: 2.6,
+      label: `🎁 ${boxTpl.name}`,
+    });
+    if (monster.isWorldBoss) {
+      // World Bosses also guarantee an extra high-tier Jewel or Feather!
+      const wbBonusId =
+        monster.kundunBoxTier >= 5
+          ? 'mat_condor_feather'
+          : monster.kundunBoxTier >= 4
+            ? 'mat_loch_feather'
+            : 'jewel_creation';
+      const wbBonus = createItemInstance(wbBonusId);
+      const wbTpl = getItemTemplate(wbBonusId);
+      drops.push({
+        item: wbBonus,
+        beamColor: '#f59e0b',
+        beamStrength: 2.5,
+        label: `👑 ${wbTpl.name}`,
+      });
+    }
+  }
+
+  // 1.6. Phase 3: Tiered Event Ticket Drops (Blood Castle Cloak / Devil Square Invitation)
+  if (!monster.isObjective && rng() < (monster.isBoss ? 0.35 : 0.08)) {
+    const ticketTier: 1 | 2 | 3 | 4 | 5 =
+      monster.level >= 220
+        ? 5
+        : monster.level >= 140
+          ? 4
+          : monster.level >= 75
+            ? 3
+            : monster.level >= 35
+              ? 2
+              : 1;
+    const isBc = rng() < 0.5;
+    const ticketId = isBc
+      ? ticketTier === 1
+        ? 'ticket_blood_castle'
+        : `ticket_bc_${ticketTier}`
+      : ticketTier === 1
+        ? 'ticket_devil_square'
+        : `ticket_ds_${ticketTier}`;
+    const ticketItem = createItemInstance(ticketId);
+    const ticketTpl = getItemTemplate(ticketId);
+    drops.push({
+      item: ticketItem,
+      beamColor: isBc ? '#f43f5e' : '#c084fc',
+      beamStrength: 1.9,
+      label: `🎫 ${ticketTpl.name}`,
+    });
+  }
 
   // 2. Quest token drop (simplified Lv.150 2nd job & Lv.400 3rd Master token drop)
   const clsDef = CLASSES[player.classId];
@@ -305,7 +366,8 @@ export function addItemToInventory(player: PlayerSaveData, item: ItemInstance): 
     tpl.category === 'quest' ||
     tpl.category === 'material' ||
     tpl.category === 'skillbook' ||
-    tpl.category === 'ticket';
+    tpl.category === 'ticket' ||
+    tpl.category === 'box';
 
   if (stackable) {
     const existing = player.inventory.find((i) => i.templateId === item.templateId);

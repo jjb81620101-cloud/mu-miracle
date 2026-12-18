@@ -60,19 +60,31 @@ function bootstrap(): void {
   }
 
   let hud: GameHud;
-  let world = buildWorld(initialPlayer);
+  let world = buildWorld(initialPlayer, loaded?.extensions?.phase3);
 
-  function buildWorld(playerData: typeof initialPlayer): GameWorld {
+  function buildWorld(
+    playerData: typeof initialPlayer,
+    phase3State?: NonNullable<typeof loaded>['extensions']['phase3']
+  ): GameWorld {
     return new GameWorld(
       playerData,
       saveManager,
       {
         onToast: (msg, tone) => hud?.showToast(msg, tone),
+        onAnnouncement: (ann) => hud?.showAnnouncement(ann),
+        onInstanceSettled: (summary) => {
+          hud?.panels.openInstanceResult(summary);
+          hud?.syncNow();
+        },
         onNpcInteract: (npc: NpcDef) => {
           if (npc.role === 'priestess') {
             hud.panels.open('priestess');
           } else if (npc.role === 'chaos_goblin' || npc.role === 'goblin_preview') {
             hud.panels.open('chaos_goblin');
+          } else if (npc.role === 'archangel') {
+            if (!world.deliverBloodCastleWeapon()) {
+              hud.showToast('請先破城門 → 清怪 → 碎水晶雕像並取回大天使武器！', 'gold');
+            }
           } else {
             hud.panels.open('shop');
           }
@@ -81,7 +93,8 @@ function bootstrap(): void {
           hud?.syncNow();
         },
       },
-      quality
+      quality,
+      phase3State
     );
   }
 
