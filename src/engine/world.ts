@@ -100,6 +100,7 @@ import type {
   MonsterSpotDef,
   MonsterTemplate,
   NpcDef,
+  ObstacleDef,
   Phase3ExtensionState,
   Phase4ExtensionState,
   PlayerSaveData,
@@ -234,6 +235,15 @@ export class GameWorld {
   private ambientTimer = 0;
   private eventCheckAccum = 0;
   private dailyResetCheckAccum = 0;
+  private playerStuckTimer = 0;
+  private playerLastCheckX = 0;
+  private playerLastCheckY = 0;
+  private playerUnstuckTimer = 0;
+  private playerUnstuckAngle = 0;
+  private playerUnstuckSide: 1 | -1 = 1;
+  private playerUnstuckConsecutive = 0;
+  private unreachableMonsterUntil = new Map<number, number>();
+  private pendingManualDropId: number | null = null;
 
   constructor(
     player: PlayerSaveData,
@@ -277,6 +287,21 @@ export class GameWorld {
     this.derived = computeDerivedStats(this.player, this.activeBuffs);
     this.player.hp = Math.min(this.derived.maxHp, Math.max(1, this.player.hp));
     this.player.mp = Math.min(this.derived.maxMp, Math.max(0, this.player.mp));
+    const safeStart = this.resolveObstacleCollisions(this.player.x, this.player.y, 16);
+    this.player.x = safeStart.x;
+    this.player.y = safeStart.y;
+    this.playerLastCheckX = this.player.x;
+    this.playerLastCheckY = this.player.y;
+    const safeSpawn = this.resolveObstacleCollisions(this.player.x, this.player.y, 16);
+    this.player.x = safeSpawn.x;
+    this.player.y = safeSpawn.y;
+    this.playerLastCheckX = this.player.x;
+    this.playerLastCheckY = this.player.y;
+    this.playerStuckTimer = 0;
+    this.playerUnstuckTimer = 0;
+    this.playerUnstuckConsecutive = 0;
+    this.unreachableMonsterUntil.clear();
+    this.pendingManualDropId = null;
     this.cameraX = this.player.x;
     this.cameraY = this.player.y;
     this.populateMapMonsters();
@@ -329,8 +354,11 @@ export class GameWorld {
         const tpl = getMonsterTemplate(tplId);
         const angle = (i / Math.max(1, spot.count)) * Math.PI * 2 + (i % 3) * 0.4;
         const dist = spot.isBossSpot && i === 0 ? 12 : 35 + ((i * 53) % Math.max(40, spot.radius - 30));
-        const hx = Math.max(90, Math.min(this.map.width - 90, spot.x + Math.cos(angle) * dist));
-        const hy = Math.max(90, Math.min(this.map.height - 90, spot.y + Math.sin(angle) * dist));
+        const rawHx = Math.max(90, Math.min(this.map.width - 90, spot.x + Math.cos(angle) * dist));
+        const rawHy = Math.max(90, Math.min(this.map.height - 90, spot.y + Math.sin(angle) * dist));
+        const safeHome = this.resolveObstacleCollisions(rawHx, rawHy, tpl.radius);
+        const hx = safeHome.x;
+        const hy = safeHome.y;
 
         this.monsters.push({
           id: this.nextMonsterId++,
@@ -1664,21 +1692,31 @@ export class GameWorld {
       }
     }
 
-    // 2. Check Ground Drop tap
-    for (let i = this.drops.length - 1; i >= 0; i--) {
+    // 2. Check Ground Drop tap (choose closest drop within tap radius)
+    let closestDropIdx = -1;
+    let closestDropDistSq = 32 * 32;
+    for (let i = 0; i < this.drops.length; i++) {
       const d = this.drops[i];
       const dx = worldX - d.x;
       const dy = worldY - d.y;
-      if (dx * dx + dy * dy <= 32 * 32) {
-        const pdx = this.player.x - d.x;
-        const pdy = this.player.y - d.y;
-        if (pdx * pdx + pdy * pdy <= 110 * 110) {
-          this.pickupDrop(i);
-        } else {
-          this.setMoveTarget(d.x, d.y);
-        }
-        return;
+      const dSq = dx * dx + dy * dy;
+      if (dSq <= closestDropDistSq) {
+        closestDropDistSq = dSq;
+        closestDropIdx = i;
       }
+    }
+    if (closestDropIdx !== -1) {
+      const d = this.drops[closestDropIdx];
+      const pdx = this.player.x - d.x;
+      const pdy = this.player.y - d.y;
+      if (pdx * pdx + pdy * pdy <= 110 * 110) {
+        this.pendingManualDropId = null;
+        this.pickupDrop(closestDropIdx, { fromAutoLoot: false });
+      } else {
+        this.pendingManualDropId = d.id;
+        this.setMoveTarget(d.x, d.y);
+      }
+      return;
     }
 
     // 3. Check Monster tap
@@ -1697,6 +1735,7 @@ export class GameWorld {
 
     // 4. Tap ground -> move there
     this.targetMonsterId = null;
+    this.pendingManualDropId = null;
     this.setMoveTarget(worldX, worldY);
     this.particles.spawn('ring', worldX, worldY, 0, 0, 6, 26, 0.36, '#fde047', '#ffffff');
   }
@@ -1917,21 +1956,42 @@ export class GameWorld {
     return this.findNearestAliveMonster(this.player.x, this.player.y, skill.range + 120);
   }
 
-  findNearestAliveMonster(x: number, y: number, maxDist: number): MonsterEntity | null {
+  findNearestAliveMonster(
+    x: number,
+    y: number,
+    maxDist: number,
+    skipUnreachable = false
+  ): MonsterEntity | null {
     let best: MonsterEntity | null = null;
     let bestDistSq = maxDist * maxDist;
+    let fallback: MonsterEntity | null = null;
+    let fallbackDistSq = maxDist * maxDist;
+
     for (let i = 0; i < this.monsters.length; i++) {
       const m = this.monsters[i];
       if (!m.alive || m.invulnerable) continue;
       const dx = m.x - x;
       const dy = m.y - y;
       const dSq = dx * dx + dy * dy;
+      if (dSq >= maxDist * maxDist) continue;
+
+      if (skipUnreachable) {
+        const until = this.unreachableMonsterUntil.get(m.id);
+        if (until !== undefined && until > this.worldTime) {
+          if (dSq < fallbackDistSq) {
+            fallbackDistSq = dSq;
+            fallback = m;
+          }
+          continue;
+        }
+      }
+
       if (dSq < bestDistSq) {
         bestDistSq = dSq;
         best = m;
       }
     }
-    return best;
+    return best ?? fallback;
   }
 
   private spawnSkillVfx(skill: SkillDef, tx: number, ty: number, angle: number): void {
@@ -2523,6 +2583,15 @@ export class GameWorld {
     if (!drop) return false;
     const fromAutoLoot = Boolean(options.fromAutoLoot);
 
+    // Defense-in-depth: never allow any automatic pickup path to bypass the active Auto-Pickup filter
+    if (
+      fromAutoLoot &&
+      drop.item?.templateId !== 'quest_archangel_weapon' &&
+      !shouldAutoPickupDrop(drop, this.player.autoSettings)
+    ) {
+      return false;
+    }
+
     if (drop.zen) {
       this.player.zen += drop.zen;
       if (fromAutoLoot) this.autoPickedCount += 1;
@@ -2730,6 +2799,9 @@ export class GameWorld {
     // Update monsters (tiered AI Hz + sleeping offscreen + straight-line chase & collision slide)
     this.updateMonsters(dt);
 
+    // Safe monster-player separation: never push player or monsters inside obstacles
+    this.resolveEntitySeparations();
+
     // Phase 4: Update AI 5-man Party Teammates (in open world & PvE dungeons)
     if (!this.chaosCastle && !this.illusionTemple) {
       this.updateAiParty(dt);
@@ -2751,6 +2823,16 @@ export class GameWorld {
       const dx = this.player.x - d.x;
       const dy = this.player.y - d.y;
       const distSq = dx * dx + dy * dy;
+
+      // Explicit manual tap-to-pickup target: pick up on arrival even if filtered out from auto-loot
+      if (this.pendingManualDropId !== null && d.id === this.pendingManualDropId) {
+        if (distSq <= 110 * 110) {
+          this.pendingManualDropId = null;
+          this.moveTarget = null;
+          this.pickupDrop(i, { fromAutoLoot: false });
+          continue;
+        }
+      }
 
       // Blood Castle objective relic is always pickable in close range
       if (d.item?.templateId === 'quest_archangel_weapon') {
@@ -2878,12 +2960,16 @@ export class GameWorld {
   private updatePlayerMovementAndAutoHunt(dt: number): void {
     let moveVx = 0;
     let moveVy = 0;
+    let isAutomatedMoveIntent = false;
 
     // 1. Direct manual joystick / keyboard overrides moveTarget
     const jLen = Math.hypot(this.joystickVec.x, this.joystickVec.y);
     if (jLen > 0.08) {
       this.moveTarget = null;
       this.pendingNpcId = null;
+      this.pendingManualDropId = null;
+      this.playerUnstuckTimer = 0;
+      this.playerUnstuckConsecutive = 0;
       const nx = this.joystickVec.x / Math.max(1, jLen);
       const ny = this.joystickVec.y / Math.max(1, jLen);
       moveVx = nx * this.derived.moveSpeed;
@@ -2892,11 +2978,12 @@ export class GameWorld {
       const dx = this.moveTarget.x - this.player.x;
       const dy = this.moveTarget.y - this.player.y;
       const dist = Math.hypot(dx, dy);
-      if (dist <= 10) {
+      if (dist <= 12) {
         this.moveTarget = null;
       } else {
         moveVx = (dx / dist) * this.derived.moveSpeed;
         moveVy = (dy / dist) * this.derived.moveSpeed;
+        isAutomatedMoveIntent = true;
       }
     } else {
       // 2. Auto-Hunt or Manual Targeted Combat
@@ -2904,8 +2991,20 @@ export class GameWorld {
         this.runAutoHuntBrain();
       }
 
-      // If we have a combat target, walk into range and attack!
-      if (this.targetMonsterId !== null) {
+      // If runAutoHuntBrain assigned a moveTarget (drop, spot, dungeon objective), move toward it this frame
+      const autoMoveTarget = this.moveTarget as { x: number; y: number } | null;
+      if (autoMoveTarget) {
+        const dx = autoMoveTarget.x - this.player.x;
+        const dy = autoMoveTarget.y - this.player.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= 12) {
+          this.moveTarget = null;
+        } else {
+          moveVx = (dx / dist) * this.derived.moveSpeed;
+          moveVy = (dy / dist) * this.derived.moveSpeed;
+          isAutomatedMoveIntent = true;
+        }
+      } else if (this.targetMonsterId !== null) {
         const target = this.monsters.find((m) => m.id === this.targetMonsterId && m.alive);
         if (!target) {
           this.targetMonsterId = null;
@@ -2918,24 +3017,90 @@ export class GameWorld {
           if (dist > desiredRange + target.template.radius) {
             moveVx = (dx / dist) * this.derived.moveSpeed;
             moveVy = (dy / dist) * this.derived.moveSpeed;
-          } else if (this.playerGlobalCd <= 0) {
-            this.castSkill(skill.id);
+            isAutomatedMoveIntent = true;
+          } else {
+            this.playerUnstuckTimer = 0;
+            this.playerUnstuckConsecutive = 0;
+            if (this.playerGlobalCd <= 0) {
+              this.castSkill(skill.id);
+            }
           }
         }
       }
     }
 
-    const speed = Math.hypot(moveVx, moveVy);
-    if (speed > 2) {
+    const desiredSpeed = Math.hypot(moveVx, moveVy);
+    if (desiredSpeed > 2) {
+      const desiredAngle = Math.atan2(moveVy, moveVx);
+
+      // Anti-stuck detection & lateral detour steering (> 0.6s minimal displacement)
+      if (isAutomatedMoveIntent) {
+        this.playerStuckTimer += dt;
+        if (this.playerStuckTimer >= 0.6) {
+          const moved = Math.hypot(
+            this.player.x - this.playerLastCheckX,
+            this.player.y - this.playerLastCheckY
+          );
+          if (moved < 18) {
+            this.playerUnstuckConsecutive += 1;
+            this.playerUnstuckAngle = this.pickBestDetourAngle(
+              this.player.x,
+              this.player.y,
+              desiredAngle,
+              16
+            );
+            this.playerUnstuckTimer = 0.78;
+            this.playerUnstuckSide = this.playerUnstuckSide === 1 ? -1 : 1;
+
+            // If repeatedly blocked during Auto-Hunt, mark target unreachable & switch to next reachable target
+            if (this.player.autoSettings.autoHunt && this.playerUnstuckConsecutive >= 2) {
+              if (this.targetMonsterId !== null) {
+                this.unreachableMonsterUntil.set(this.targetMonsterId, this.worldTime + 6.0);
+                this.targetMonsterId = null;
+              }
+              if (this.moveTarget !== null) {
+                this.moveTarget = null;
+              }
+            }
+          } else {
+            this.playerUnstuckConsecutive = 0;
+          }
+          this.playerStuckTimer = 0;
+          this.playerLastCheckX = this.player.x;
+          this.playerLastCheckY = this.player.y;
+        }
+
+        if (this.playerUnstuckTimer > 0) {
+          this.playerUnstuckTimer = Math.max(0, this.playerUnstuckTimer - dt);
+          moveVx = Math.cos(this.playerUnstuckAngle) * this.derived.moveSpeed;
+          moveVy = Math.sin(this.playerUnstuckAngle) * this.derived.moveSpeed;
+        }
+      } else {
+        this.playerStuckTimer = 0;
+        this.playerLastCheckX = this.player.x;
+        this.playerLastCheckY = this.player.y;
+      }
+
       this.playerMoving = true;
       this.playerFacing = Math.atan2(moveVy, moveVx);
       this.playerAnimPhase += dt * 11;
-      const next = this.moveWithSlide(this.player.x, this.player.y, moveVx * dt, moveVy * dt, 16);
+      const next = this.moveWithSlide(
+        this.player.x,
+        this.player.y,
+        moveVx * dt,
+        moveVy * dt,
+        16,
+        this.playerUnstuckSide
+      );
       this.player.x = next.x;
       this.player.y = next.y;
     } else {
       this.playerMoving = false;
       this.playerAnimPhase += dt * 2.8;
+      this.playerStuckTimer = 0;
+      this.playerUnstuckTimer = 0;
+      this.playerLastCheckX = this.player.x;
+      this.playerLastCheckY = this.player.y;
     }
   }
 
@@ -3064,7 +3229,7 @@ export class GameWorld {
       ? this.monsters.find((m) => m.id === this.targetMonsterId && m.alive)
       : null;
     if (!current) {
-      const nearest = this.findNearestAliveMonster(this.player.x, this.player.y, 850);
+      const nearest = this.findNearestAliveMonster(this.player.x, this.player.y, 850, true);
       if (nearest) {
         this.targetMonsterId = nearest.id;
       } else if (this.map.spots.length > 0) {
@@ -3502,24 +3667,22 @@ export class GameWorld {
     }
   }
 
-  /**
-   * Move entity with smooth obstacle collision sliding (zero full A* needed!).
-   */
-  private moveWithSlide(
-    x: number,
-    y: number,
-    dx: number,
-    dy: number,
-    entityRadius: number
-  ): { x: number; y: number } {
-    let nx = Math.max(54, Math.min(this.map.width - 54, x + dx));
-    let ny = Math.max(54, Math.min(this.map.height - 54, y + dy));
+  getObstacleCollisionRadius(o: ObstacleDef): number {
+    if (o.kind === 'house') {
+      return o.radius * Math.max(0.82, Math.min(1.08, o.scale * 0.82));
+    }
+    return o.radius * 0.72;
+  }
+
+  private clampToMapBounds(x: number, y: number, prevY = y): { x: number; y: number } {
+    let nx = Math.max(54, Math.min(this.map.width - 54, x));
+    let ny = Math.max(54, Math.min(this.map.height - 54, y));
 
     // Blood Castle bridge rails & closed Castle Gate physical barrier!
     if (this.map.id === 'blood_castle') {
       nx = Math.max(465, Math.min(735, nx));
       ny = Math.max(330, Math.min(1630, ny));
-      if (this.bloodCastle && !this.bloodCastle.gateBroken && y >= 1040 && ny < 1072) {
+      if (this.bloodCastle && !this.bloodCastle.gateBroken && prevY >= 1040 && ny < 1072) {
         ny = 1072;
       }
     } else if (this.map.id === 'devil_square') {
@@ -3532,22 +3695,229 @@ export class GameWorld {
         ny = 700 + (dyC / dC) * 465;
       }
     }
+    return { x: nx, y: ny };
+  }
 
+  /**
+   * Returns true if a circle of `entityRadius` at (x, y) is inside map bounds and clear of all obstacles.
+   */
+  isPositionWalkable(x: number, y: number, entityRadius = 16): boolean {
+    const clamped = this.clampToMapBounds(x, y, y);
+    if (Math.abs(clamped.x - x) > 0.5 || Math.abs(clamped.y - y) > 0.5) {
+      return false;
+    }
     const obs = this.map.obstacles;
     for (let i = 0; i < obs.length; i++) {
       const o = obs[i];
-      const minD = entityRadius + o.radius * 0.72;
-      const ox = nx - o.x;
-      const oy = ny - o.y;
-      const dSq = ox * ox + oy * oy;
-      if (dSq < minD * minD && dSq > 0.0001) {
-        const d = Math.sqrt(dSq);
-        const push = minD - d;
-        nx += (ox / d) * push;
-        ny += (oy / d) * push;
+      const minD = entityRadius + this.getObstacleCollisionRadius(o) - 0.5;
+      const ox = x - o.x;
+      const oy = y - o.y;
+      if (ox * ox + oy * oy < minD * minD) {
+        return false;
       }
     }
-    return { x: nx, y: ny };
+    return true;
+  }
+
+  /**
+   * Multi-pass iterative collision resolution guaranteeing the returned position
+   * is outside every obstacle and inside legal map bounds.
+   */
+  resolveObstacleCollisions(
+    x: number,
+    y: number,
+    entityRadius: number,
+    prevY = y
+  ): { x: number; y: number } {
+    let pos = this.clampToMapBounds(x, y, prevY);
+    const obs = this.map.obstacles;
+
+    for (let pass = 0; pass < 3; pass++) {
+      let moved = false;
+      for (let i = 0; i < obs.length; i++) {
+        const o = obs[i];
+        const minD = entityRadius + this.getObstacleCollisionRadius(o);
+        const ox = pos.x - o.x;
+        const oy = pos.y - o.y;
+        const dSq = ox * ox + oy * oy;
+        if (dSq < minD * minD) {
+          if (dSq > 0.0001) {
+            const d = Math.sqrt(dSq);
+            const push = minD - d + 0.25;
+            pos.x += (ox / d) * push;
+            pos.y += (oy / d) * push;
+          } else {
+            pos.x += minD + 0.5;
+          }
+          moved = true;
+        }
+      }
+      pos = this.clampToMapBounds(pos.x, pos.y, prevY);
+      if (!moved) break;
+    }
+    return pos;
+  }
+
+  /**
+   * Samples candidate lateral/escape angles around `desiredAngle` and returns the one
+   * with the greatest obstacle-free clearance so the player cleanly escapes obstacle clusters.
+   */
+  private pickBestDetourAngle(
+    x: number,
+    y: number,
+    desiredAngle: number,
+    entityRadius: number
+  ): number {
+    const s = this.playerUnstuckSide;
+    const offsets = [
+      s * 0.96,
+      -s * 0.96,
+      s * 1.48,
+      -s * 1.48,
+      s * 2.15,
+      -s * 2.15,
+      s * 2.75,
+      -s * 2.75,
+    ];
+    let bestAngle = desiredAngle + s * 1.15;
+    let bestScore = -Infinity;
+
+    for (const off of offsets) {
+      const ang = desiredAngle + off;
+      const cos = Math.cos(ang);
+      const sin = Math.sin(ang);
+      let clearance = 0;
+      for (const probeDist of [26, 54, 88]) {
+        if (this.isPositionWalkable(x + cos * probeDist, y + sin * probeDist, entityRadius)) {
+          clearance += 1;
+        } else {
+          break;
+        }
+      }
+      // Prefer high clearance first, then smaller angular deviation from desired path
+      const score = clearance * 10 - Math.abs(off) * 0.8;
+      if (score > bestScore) {
+        bestScore = score;
+        bestAngle = ang;
+      }
+    }
+    return bestAngle;
+  }
+
+  /**
+   * Gentle monster-player separation that guarantees neither the player nor any monster
+   * is ever pushed inside an obstacle.
+   */
+  private resolveEntitySeparations(): void {
+    const playerR = 16;
+    for (let i = 0; i < this.monsters.length; i++) {
+      const m = this.monsters[i];
+      if (!m.alive || m.sleeping || m.template.isObjective) continue;
+      const minD = playerR + m.template.radius * 0.78;
+      const dx = this.player.x - m.x;
+      const dy = this.player.y - m.y;
+      const dSq = dx * dx + dy * dy;
+      if (dSq < minD * minD) {
+        const d = Math.sqrt(Math.max(0.0001, dSq));
+        const nx = dSq > 0.0001 ? dx / d : 1;
+        const ny = dSq > 0.0001 ? dy / d : 0;
+        const overlap = minD - d;
+
+        // Mostly push monster back, lightly nudge player, then enforce legal walkable zones for both!
+        const nextP = this.resolveObstacleCollisions(
+          this.player.x + nx * overlap * 0.25,
+          this.player.y + ny * overlap * 0.25,
+          playerR,
+          this.player.y
+        );
+        const nextM = this.resolveObstacleCollisions(
+          m.x - nx * overlap * 0.75,
+          m.y - ny * overlap * 0.75,
+          m.template.radius,
+          m.y
+        );
+        this.player.x = nextP.x;
+        this.player.y = nextP.y;
+        m.x = nextM.x;
+        m.y = nextM.y;
+      }
+    }
+  }
+
+  /**
+   * Move entity with smooth tangential obstacle collision sliding and multi-pass resolution.
+   */
+  private moveWithSlide(
+    x: number,
+    y: number,
+    dx: number,
+    dy: number,
+    entityRadius: number,
+    preferSide: 1 | -1 = 1
+  ): { x: number; y: number } {
+    const moveLen = Math.hypot(dx, dy);
+    let cand = this.clampToMapBounds(x + dx, y + dy, y);
+    const obs = this.map.obstacles;
+
+    // Detect primary blocking obstacle and project movement smoothly along its tangent
+    let blocking: ObstacleDef | null = null;
+    let maxPen = 0;
+    for (let i = 0; i < obs.length; i++) {
+      const o = obs[i];
+      const minD = entityRadius + this.getObstacleCollisionRadius(o);
+      const ox = cand.x - o.x;
+      const oy = cand.y - o.y;
+      const dSq = ox * ox + oy * oy;
+      if (dSq < minD * minD) {
+        const pen = minD - Math.sqrt(Math.max(0.0001, dSq));
+        if (pen > maxPen) {
+          maxPen = pen;
+          blocking = o;
+        }
+      }
+    }
+
+    if (blocking && moveLen > 0.001) {
+      let rx = x - blocking.x;
+      let ry = y - blocking.y;
+      let rLen = Math.hypot(rx, ry);
+      if (rLen < 0.001) {
+        rx = cand.x - blocking.x;
+        ry = cand.y - blocking.y;
+        rLen = Math.hypot(rx, ry) || 1;
+      }
+      const nx = rx / rLen;
+      const ny = ry / rLen;
+      const dot = dx * nx + dy * ny;
+
+      if (dot < 0) {
+        let tx = dx - dot * nx;
+        let ty = dy - dot * ny;
+        const tLen = Math.hypot(tx, ty);
+
+        if (tLen < moveLen * 0.45) {
+          // Approaching nearly head-on: pick the clearer tangent side around the obstacle
+          const t1x = -ny * preferSide;
+          const t1y = nx * preferSide;
+          const t2x = -t1x;
+          const t2y = -t1y;
+          const probe = Math.max(24, entityRadius + 10);
+          const clear1 = this.isPositionWalkable(x + t1x * probe, y + t1y * probe, entityRadius);
+          const clear2 = this.isPositionWalkable(x + t2x * probe, y + t2y * probe, entityRadius);
+          const useFirst = clear1 || !clear2;
+          tx = (useFirst ? t1x : t2x) * moveLen * 0.92;
+          ty = (useFirst ? t1y : t2y) * moveLen * 0.92;
+        } else {
+          // Preserve smooth tangential sliding speed along the obstacle perimeter
+          const boost = Math.min(1.0, (moveLen * 0.94) / tLen);
+          tx *= boost;
+          ty *= boost;
+        }
+        cand = this.clampToMapBounds(x + tx, y + ty, y);
+      }
+    }
+
+    return this.resolveObstacleCollisions(cand.x, cand.y, entityRadius, y);
   }
 
   isPointInSafeZone(x: number, y: number): boolean {

@@ -67,4 +67,47 @@ describe('World Simulation: Delta-Time Invariance, Object Pooling & Map Entry Ru
     delete p.equipment.wings;
     expect(world.canEnterMap('icarus', true).ok).toBe(false);
   });
+
+  it('slides smoothly around Lorencia house obstacles without getting stuck and keeps player/monsters walkable', () => {
+    const p = createNewPlayer('dk');
+    const world = new GameWorld(p);
+    const house = world.map.obstacles.find((o) => o.kind === 'house');
+    expect(house).toBeDefined();
+
+    const houseR = world.getObstacleCollisionRadius(house!);
+    world.player.x = house!.x - houseR - 26;
+    world.player.y = house!.y;
+    const goalX = house!.x + houseR + 75;
+    const goalY = house!.y;
+    world.setMoveTarget(goalX, goalY);
+
+    for (let i = 0; i < 210; i++) {
+      world.update(1 / 60);
+      expect(world.isPositionWalkable(world.player.x, world.player.y, 16)).toBe(true);
+    }
+
+    expect(world.player.x).toBeGreaterThan(house!.x + houseR);
+    expect(Math.hypot(world.player.x - goalX, world.player.y - goalY)).toBeLessThan(35);
+  });
+
+  it('prevents monster collision pushback from pushing the player inside a nearby obstacle', () => {
+    const p = createNewPlayer('dk');
+    const world = new GameWorld(p);
+    const house = world.map.obstacles.find((o) => o.kind === 'house')!;
+    const houseR = world.getObstacleCollisionRadius(house);
+
+    world.player.x = house.x + houseR + 17;
+    world.player.y = house.y;
+    const m = world.monsters[0];
+    m.alive = true;
+    m.sleeping = false;
+    m.x = world.player.x + 8;
+    m.y = world.player.y;
+
+    for (let i = 0; i < 30; i++) {
+      world.update(1 / 60);
+      expect(world.isPositionWalkable(world.player.x, world.player.y, 16)).toBe(true);
+      expect(world.isPositionWalkable(m.x, m.y, m.template.radius)).toBe(true);
+    }
+  });
 });

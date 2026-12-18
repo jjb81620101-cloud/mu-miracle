@@ -417,3 +417,321 @@ export function computeDerivedStats(
     setBonusDesc,
   };
 }
+
+
+export interface EquipmentComparisonMetric {
+  key: string;
+  label: string;
+  candidateDisplay: string;
+  equippedDisplay: string;
+  delta: number;
+  deltaText: string;
+}
+
+export interface EquipmentComparisonResult {
+  slot: EquipSlot;
+  candidate: ItemInstance;
+  equipped: ItemInstance | null;
+  candidatePower: number;
+  equippedPower: number;
+  powerDelta: number;
+  atkMinDelta: number;
+  atkMaxDelta: number;
+  atkAvgDelta: number;
+  magicPctDelta: number;
+  defenseDelta: number;
+  critPctDelta: number;
+  optionDelta: number;
+  excellentCountDelta: number;
+  enhanceDelta: number;
+  metrics: EquipmentComparisonMetric[];
+}
+
+/**
+ * Computes a deterministic estimated Combat Power score for a single piece of equipment
+ * so players can tell at a glance whether a bag item is an upgrade over equipped gear.
+ */
+export function estimateEquipmentPower(item: ItemInstance, playerLevel = 1): number {
+  const tpl = getItemTemplate(item.templateId);
+  const eff = getItemEffectiveStats(item);
+  const atkAvg = (eff.atkMin + eff.atkMax) * 0.5;
+
+  let score = 0;
+  score += atkAvg * 4.2;
+  score += eff.magicPct * 3.6;
+  score += eff.defense * 3.4;
+
+  if (tpl.baseSpeed) {
+    score += tpl.baseSpeed * 1.2;
+  }
+  if (tpl.wingDmgPct) {
+    score += (tpl.wingDmgPct + item.enhanceLevel * 2) * 6.5;
+  }
+  if (tpl.wingAbsorbPct) {
+    score += (tpl.wingAbsorbPct + item.enhanceLevel * 1.5) * 6.0;
+  }
+  if (tpl.petDmgPct) {
+    score += tpl.petDmgPct * 6.0;
+  }
+  if (tpl.petAbsorbPct) {
+    score += tpl.petAbsorbPct * 5.5;
+  }
+  if (tpl.petMoveSpeedBonus) {
+    score += tpl.petMoveSpeedBonus * 1.8;
+  }
+
+  if (item.hasLuck) score += 38;
+  if (item.hasSkill) score += 22;
+  score += item.optionLevel * 3.5;
+  score += item.enhanceLevel * 8;
+
+  for (const exc of item.excellentAffixes) {
+    switch (exc) {
+      case 'exc_rate_10':
+        score += 85;
+        break;
+      case 'atk_lvl_20':
+        score += 45 + Math.floor(Math.max(1, playerLevel) / 20) * 4;
+        break;
+      case 'atk_pct_2':
+        score += 65;
+        break;
+      case 'atk_spd_7':
+        score += 60;
+        break;
+      case 'dmg_dec_4':
+        score += 75;
+        break;
+      case 'hp_pct_4':
+      case 'def_rate_10':
+        score += 65;
+        break;
+      case 'reflect_5':
+        score += 55;
+        break;
+      default:
+        score += 48;
+        break;
+    }
+  }
+
+  return Math.round(score);
+}
+
+/**
+ * Resolves the default equipped slot to compare a bag item against.
+ * For rings: compares against the empty ring slot if one is free, or the weaker equipped ring when both are filled.
+ */
+export function resolveDefaultComparisonSlot(
+  player: PlayerSaveData,
+  candidate: ItemInstance
+): EquipSlot | null {
+  const tpl = getItemTemplate(candidate.templateId);
+  if (!tpl.slot) return null;
+
+  if (tpl.slot === 'ring1' || tpl.slot === 'ring2') {
+    const r1 = player.equipment.ring1;
+    const r2 = player.equipment.ring2;
+    if (r1 && r2) {
+      const p1 = estimateEquipmentPower(r1, player.level);
+      const p2 = estimateEquipmentPower(r2, player.level);
+      return p1 <= p2 ? 'ring1' : 'ring2';
+    }
+    if (r1 && !r2) return 'ring2';
+    return 'ring1';
+  }
+
+  return tpl.slot;
+}
+
+function fmtSigned(delta: number, suffix = ''): string {
+  if (delta > 0) return `+${delta}${suffix}`;
+  if (delta < 0) return `${delta}${suffix}`;
+  return `0${suffix}`;
+}
+
+/**
+ * Compares a candidate bag equipment item against the currently equipped item in the target slot.
+ */
+export function compareEquipmentItems(
+  candidate: ItemInstance,
+  equipped: ItemInstance | null,
+  slot: EquipSlot,
+  playerLevel = 1
+): EquipmentComparisonResult {
+  const cTpl = getItemTemplate(candidate.templateId);
+  const cEff = getItemEffectiveStats(candidate);
+  const eTpl = equipped ? getItemTemplate(equipped.templateId) : null;
+  const eEff = equipped
+    ? getItemEffectiveStats(equipped)
+    : { atkMin: 0, atkMax: 0, magicPct: 0, defense: 0 };
+
+  const candidatePower = estimateEquipmentPower(candidate, playerLevel);
+  const equippedPower = equipped ? estimateEquipmentPower(equipped, playerLevel) : 0;
+  const powerDelta = candidatePower - equippedPower;
+
+  const atkMinDelta = cEff.atkMin - eEff.atkMin;
+  const atkMaxDelta = cEff.atkMax - eEff.atkMax;
+  const atkAvgDelta = Math.round((cEff.atkMin + cEff.atkMax) / 2 - (eEff.atkMin + eEff.atkMax) / 2);
+  const magicPctDelta = cEff.magicPct - eEff.magicPct;
+  const defenseDelta = cEff.defense - eEff.defense;
+  const critPctDelta = (candidate.hasLuck ? 5 : 0) - (equipped?.hasLuck ? 5 : 0);
+  const optionDelta = candidate.optionLevel - (equipped?.optionLevel ?? 0);
+  const excellentCountDelta =
+    candidate.excellentAffixes.length - (equipped?.excellentAffixes.length ?? 0);
+  const enhanceDelta = candidate.enhanceLevel - (equipped?.enhanceLevel ?? 0);
+
+  const metrics: EquipmentComparisonMetric[] = [];
+
+  if (cEff.atkMax > 0 || eEff.atkMax > 0) {
+    const atkDeltaText =
+      atkMinDelta === atkMaxDelta
+        ? fmtSigned(atkMaxDelta)
+        : `${fmtSigned(atkMinDelta)}~${fmtSigned(atkMaxDelta)}`;
+    metrics.push({
+      key: 'atk',
+      label: '攻擊力',
+      candidateDisplay: `${cEff.atkMin}~${cEff.atkMax}`,
+      equippedDisplay: equipped ? `${eEff.atkMin}~${eEff.atkMax}` : '0',
+      delta: atkAvgDelta !== 0 ? atkAvgDelta : atkMaxDelta,
+      deltaText: atkDeltaText,
+    });
+  }
+
+  if (cEff.magicPct > 0 || eEff.magicPct > 0) {
+    metrics.push({
+      key: 'magic',
+      label: '魔力增幅',
+      candidateDisplay: `+${cEff.magicPct}%`,
+      equippedDisplay: `+${eEff.magicPct}%`,
+      delta: magicPctDelta,
+      deltaText: fmtSigned(magicPctDelta, '%'),
+    });
+  }
+
+  if (cEff.defense > 0 || eEff.defense > 0) {
+    metrics.push({
+      key: 'defense',
+      label: '防禦力',
+      candidateDisplay: `+${cEff.defense}`,
+      equippedDisplay: `+${eEff.defense}`,
+      delta: defenseDelta,
+      deltaText: fmtSigned(defenseDelta),
+    });
+  }
+
+  // Wings specific stats
+  const cWingDmg = cTpl.wingDmgPct ? cTpl.wingDmgPct + candidate.enhanceLevel * 2 : 0;
+  const eWingDmg = eTpl?.wingDmgPct && equipped ? eTpl.wingDmgPct + equipped.enhanceLevel * 2 : 0;
+  if (cWingDmg > 0 || eWingDmg > 0) {
+    const d = cWingDmg - eWingDmg;
+    metrics.push({
+      key: 'wingDmg',
+      label: '翅膀增傷',
+      candidateDisplay: `+${cWingDmg}%`,
+      equippedDisplay: `+${eWingDmg}%`,
+      delta: d,
+      deltaText: fmtSigned(d, '%'),
+    });
+  }
+
+  const cWingAbs = cTpl.wingAbsorbPct
+    ? cTpl.wingAbsorbPct + Math.round(candidate.enhanceLevel * 1.5)
+    : 0;
+  const eWingAbs =
+    eTpl?.wingAbsorbPct && equipped
+      ? eTpl.wingAbsorbPct + Math.round(equipped.enhanceLevel * 1.5)
+      : 0;
+  if (cWingAbs > 0 || eWingAbs > 0) {
+    const d = cWingAbs - eWingAbs;
+    metrics.push({
+      key: 'wingAbs',
+      label: '傷害吸收',
+      candidateDisplay: `+${cWingAbs}%`,
+      equippedDisplay: `+${eWingAbs}%`,
+      delta: d,
+      deltaText: fmtSigned(d, '%'),
+    });
+  }
+
+  // Pet specific stats
+  const cPetDmg = cTpl.petDmgPct ?? 0;
+  const ePetDmg = eTpl?.petDmgPct ?? 0;
+  if (cPetDmg > 0 || ePetDmg > 0) {
+    const d = cPetDmg - ePetDmg;
+    metrics.push({
+      key: 'petDmg',
+      label: '寵物增傷',
+      candidateDisplay: `+${cPetDmg}%`,
+      equippedDisplay: `+${ePetDmg}%`,
+      delta: d,
+      deltaText: fmtSigned(d, '%'),
+    });
+  }
+
+  const cPetAbs = cTpl.petAbsorbPct ?? 0;
+  const ePetAbs = eTpl?.petAbsorbPct ?? 0;
+  if (cPetAbs > 0 || ePetAbs > 0) {
+    const d = cPetAbs - ePetAbs;
+    metrics.push({
+      key: 'petAbs',
+      label: '寵物減傷',
+      candidateDisplay: `+${cPetAbs}%`,
+      equippedDisplay: `+${ePetAbs}%`,
+      delta: d,
+      deltaText: fmtSigned(d, '%'),
+    });
+  }
+
+  // Always show Crit/Luck, Option, Excellent Count for standard equippable gear
+  if (
+    cTpl.category === 'weapon' ||
+    cTpl.category === 'armor' ||
+    cTpl.category === 'accessory' ||
+    cTpl.category === 'wings'
+  ) {
+    metrics.push({
+      key: 'crit',
+      label: '暴擊／幸運',
+      candidateDisplay: candidate.hasLuck ? '+5% (幸運)' : '0%',
+      equippedDisplay: equipped?.hasLuck ? '+5% (幸運)' : '0%',
+      delta: critPctDelta,
+      deltaText: fmtSigned(critPctDelta, '%'),
+    });
+    metrics.push({
+      key: 'option',
+      label: '追加屬性',
+      candidateDisplay: `+${candidate.optionLevel}`,
+      equippedDisplay: `+${equipped?.optionLevel ?? 0}`,
+      delta: optionDelta,
+      deltaText: fmtSigned(optionDelta),
+    });
+    metrics.push({
+      key: 'excellent',
+      label: '卓越詞條',
+      candidateDisplay: `${candidate.excellentAffixes.length} 條`,
+      equippedDisplay: `${equipped?.excellentAffixes.length ?? 0} 條`,
+      delta: excellentCountDelta,
+      deltaText: fmtSigned(excellentCountDelta, ' 條'),
+    });
+  }
+
+  return {
+    slot,
+    candidate,
+    equipped,
+    candidatePower,
+    equippedPower,
+    powerDelta,
+    atkMinDelta,
+    atkMaxDelta,
+    atkAvgDelta,
+    magicPctDelta,
+    defenseDelta,
+    critPctDelta,
+    optionDelta,
+    excellentCountDelta,
+    enhanceDelta,
+    metrics,
+  };
+}

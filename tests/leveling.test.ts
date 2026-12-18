@@ -14,6 +14,8 @@ import {
   MAX_NORMAL_LEVEL,
   resetPlayerStats,
 } from '../src/systems/leveling';
+import { MONSTERS } from '../src/data/monsters';
+import { computePartyExpBonus } from '../src/systems/aiParty';
 import { createNewPlayer } from '../src/systems/save';
 
 describe('Leveling 1–400 Curve, EXP Decay, Stats & Class Change', () => {
@@ -100,5 +102,24 @@ describe('Leveling 1–400 Curve, EXP Decay, Stats & Class Change', () => {
     expect(mgStatus.canAccept).toBe(true);
     expect(mgStatus.targetTier).toBe(2);
     expect(mgStatus.targetName).toBe('劍聖');
+  });
+
+  it('enforces durable MU leveling pacing across Lv.1->20->60->150->400 even with 5-man AI party +64% bonus', () => {
+    const spiderExp = MONSTERS.spider.exp;
+    const fiveParty = computePartyExpBonus('dk', [
+      { classId: 'dw' },
+      { classId: 'fe' },
+      { classId: 'mg' },
+      { classId: 'dl' },
+    ]);
+
+    const lv1Req = expRequiredForLevel(1);
+    expect(lv1Req / spiderExp).toBeGreaterThanOrEqual(10);
+    expect(lv1Req / (spiderExp * fiveParty.multiplier)).toBeGreaterThanOrEqual(6);
+
+    expect(expRequiredForLevel(20)).toBeGreaterThan(25000);
+    expect(expRequiredForLevel(60)).toBeGreaterThan(380000);
+    expect(expRequiredForLevel(150)).toBeGreaterThan(4500000);
+    expect(expRequiredForLevel(399)).toBeGreaterThan(75000000);
   });
 });

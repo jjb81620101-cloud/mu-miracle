@@ -219,6 +219,15 @@ export function classifyGroundDrop(
 /**
  * Determines whether a ground drop should be picked up by Auto-Pickup under current settings.
  */
+/**
+ * Returns true if the item is non-excellent ordinary equipment (weapon/armor/accessory with 0 excellent affixes).
+ * Materials, jewels, skillbooks, tickets, boxes, quest tokens, potions, wings, and pets return false.
+ */
+export function isNormalWhiteEquipment(item: ItemInstance): boolean {
+  if (!isEquipmentItem(item)) return false;
+  return item.excellentAffixes.length === 0;
+}
+
 export function shouldAutoPickupDrop(
   drop: LootDropLike,
   settings: AutoSettings
@@ -227,6 +236,17 @@ export function shouldAutoPickupDrop(
   const cat = classifyGroundDrop(drop);
   if (!cat) return false;
   if (cat === 'special') return true;
+
+  // Strict white-gear rule: when normalEquip ("普通白裝") is unchecked, NO non-excellent equipment
+  // (even with +enhance, weapon skill, Luck, or +option) may be auto-picked up!
+  if (drop.item && isNormalWhiteEquipment(drop.item)) {
+    if (!settings.lootFilter.normalEquip) return false;
+    if (cat === 'luckOptionEquip') {
+      return Boolean(settings.lootFilter.luckOptionEquip);
+    }
+    return true;
+  }
+
   return Boolean(settings.lootFilter[cat]);
 }
 

@@ -83,13 +83,14 @@ describe('Auto-Pickup Filtering, Auto-Sell Rules, Safety Protection & Persistenc
       expect(shouldAutoPickupDrop(d, settings)).toBe(true);
     }
 
-    // Disable normalEquip and potions only
+    // Disable normalEquip and potions: ALL non-excellent white gear (even with Luck/+Opt/+Enhance) is blocked!
     settings.lootFilter.normalEquip = false;
     settings.lootFilter.potions = false;
     expect(shouldAutoPickupDrop(normalDrop, settings)).toBe(false);
+    expect(shouldAutoPickupDrop(luckDrop, settings)).toBe(false);
+    expect(shouldAutoPickupDrop(optDrop, settings)).toBe(false);
     expect(shouldAutoPickupDrop(potDrop, settings)).toBe(false);
     expect(shouldAutoPickupDrop(excDrop, settings)).toBe(true);
-    expect(shouldAutoPickupDrop(luckDrop, settings)).toBe(true);
     expect(shouldAutoPickupDrop(blessDrop, settings)).toBe(true);
     expect(shouldAutoPickupDrop(bookDrop, settings)).toBe(true);
     expect(shouldAutoPickupDrop(zenDrop, settings)).toBe(true);
@@ -355,5 +356,109 @@ describe('Auto-Pickup Filtering, Auto-Sell Rules, Safety Protection & Persistenc
     expect(clamped.hpThreshold).toBe(0.9);
     expect(clamped.autoSell.bagThresholdPct).toBe(0.5);
     expect(clamped.autoSell.maxSellTier).toBe(5);
+  });
+
+  it('never auto-picks non-excellent white gear when normalEquip is OFF, unless explicitly tapped manually', () => {
+    const player = createNewPlayer('dk', '白裝過濾實測');
+    player.x = 980;
+    player.y = 920;
+    player.autoSettings.autoLoot = true;
+    player.autoSettings.autoHunt = true;
+    player.autoSettings.lootFilter.normalEquip = false;
+    player.autoSettings.lootFilter.luckOptionEquip = true; // Even if legacy flag is true, normalEquip=false blocks all white gear!
+    player.autoSettings.lootFilter.excellentEquip = true;
+    player.autoSettings.lootFilter.materials = true;
+
+    const world = new GameWorld(player);
+    const startInvLen = player.inventory.length;
+
+    const plainWhite = createItemInstance('wpn_dk_1');
+    const luckOptWhite = createItemInstance('dk_set_1_armor', {
+      enhanceLevel: 2,
+      hasLuck: true,
+      optionLevel: 8,
+    });
+    const excSword = createItemInstance('wpn_dk_2', {
+      excellentAffixes: ['exc_rate_10'],
+    });
+    const blessJewel = createItemInstance('jewel_bless');
+
+    world.drops.push(
+      {
+        id: 501,
+        x: player.x + 12,
+        y: player.y,
+        item: plainWhite,
+        beamColor: '#94a3b8',
+        beamStrength: 0.7,
+        label: '短劍',
+        age: 0,
+        maxAge: 40,
+      },
+      {
+        id: 502,
+        x: player.x - 12,
+        y: player.y,
+        item: luckOptWhite,
+        beamColor: '#38bdf8',
+        beamStrength: 1.3,
+        label: '皮革鎧甲 +2',
+        age: 0,
+        maxAge: 40,
+      },
+      {
+        id: 503,
+        x: player.x,
+        y: player.y + 14,
+        item: excSword,
+        beamColor: '#22c55e',
+        beamStrength: 2.2,
+        label: '卓越 雙手劍',
+        age: 0,
+        maxAge: 40,
+      },
+      {
+        id: 504,
+        x: player.x,
+        y: player.y - 14,
+        item: blessJewel,
+        beamColor: '#e879f9',
+        beamStrength: 2.0,
+        label: '祝福寶石',
+        age: 0,
+        maxAge: 40,
+      }
+    );
+
+    // Step multiple ticks: auto-pickup + defense-in-depth pickupDrop({ fromAutoLoot: true })
+    for (let i = 0; i < 10; i++) {
+      world.update(0.05);
+    }
+
+    // Direct auto-loot call on remaining white item must also be rejected
+    const plainIdx = world.drops.findIndex((d) => d.item?.uid === plainWhite.uid);
+    expect(plainIdx).toBeGreaterThanOrEqual(0);
+    expect(world.pickupDrop(plainIdx, { fromAutoLoot: true })).toBe(false);
+
+    // Neither white item entered inventory; both remain on the ground
+    expect(player.inventory.some((i) => i.uid === plainWhite.uid)).toBe(false);
+    expect(player.inventory.some((i) => i.uid === luckOptWhite.uid)).toBe(false);
+    expect(world.drops.some((d) => d.item?.uid === plainWhite.uid)).toBe(true);
+    expect(world.drops.some((d) => d.item?.uid === luckOptWhite.uid)).toBe(true);
+
+    // Excellent gear & Jewel WERE auto-picked up
+    expect(player.inventory.some((i) => i.uid === excSword.uid)).toBe(true);
+    expect(player.inventory.some((i) => i.templateId === 'jewel_bless')).toBe(true);
+    expect(player.inventory.length).toBeGreaterThanOrEqual(startInvLen + 1);
+
+    // Explicit manual click on the white drop DOES pick it up (even if player walked away during autoHunt)
+    player.autoSettings.autoHunt = false;
+    const manualDrop = world.drops.find((d) => d.item?.uid === plainWhite.uid)!;
+    world.handleWorldTap(manualDrop.x, manualDrop.y);
+    for (let i = 0; i < 40; i++) {
+      if (player.inventory.some((it) => it.uid === plainWhite.uid)) break;
+      world.update(0.05);
+    }
+    expect(player.inventory.some((i) => i.uid === plainWhite.uid)).toBe(true);
   });
 });

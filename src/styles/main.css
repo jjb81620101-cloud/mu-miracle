@@ -1596,3 +1596,149 @@ body,
   flex-wrap: wrap;
   padding-top: 2px;
 }
+
+/* Equipment Side-by-Side / Stacked Comparison Card */
+.mu-compare-layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+@media (min-width: 680px) {
+  .mu-compare-layout {
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+  }
+}
+
+.mu-item-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mu-item-origin-tag {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.mu-power-badge {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.mu-power-badge.up {
+  background: rgba(21, 128, 61, 0.35);
+  border: 1px solid rgba(74, 222, 128, 0.55);
+  color: #4ade80;
+}
+
+.mu-power-badge.down {
+  background: rgba(153, 27, 27, 0.35);
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  color: #f87171;
+}
+
+.mu-power-badge.flat {
+  background: rgba(51, 65, 85, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+}
+
+.mu-item-compare-card {
+  background: linear-gradient(180deg, rgba(16, 22, 38, 0.96), rgba(10, 14, 26, 0.98));
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.mu-cmp-header-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #7dd3fc;
+}
+
+.mu-ring-toggle {
+  display: flex;
+  gap: 4px;
+}
+
+.mu-cmp-equipped-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.mu-cmp-equipped-name.exc {
+  color: var(--exc-green);
+}
+
+.mu-cmp-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.mu-cmp-row {
+  display: grid;
+  grid-template-columns: 68px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  padding: 2px 4px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.mu-cmp-row.total {
+  margin-top: 2px;
+  padding: 4px 6px;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(212, 175, 55, 0.35);
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.mu-cmp-label {
+  color: #94a3b8;
+  font-weight: 700;
+}
+
+.mu-cmp-vals {
+  color: #cbd5e1;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.mu-cmp-vals strong {
+  color: #f8fafc;
+}
+
+.mu-cmp-delta {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  min-width: 58px;
+  text-align: right;
+}
+
+.mu-cmp-delta.up {
+  color: #4ade80;
+}
+
+.mu-cmp-delta.down {
+  color: #f87171;
+}
+
+.mu-cmp-delta.flat {
+  color: #94a3b8;
+}
+
+.mu-toggle-row.dimmed {
+  opacity: 0.48;
+}

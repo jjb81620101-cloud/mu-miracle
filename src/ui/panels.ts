@@ -86,8 +86,11 @@ import {
 import {
   canFlyToIcarus,
   checkItemRequirements,
+  compareEquipmentItems,
+  estimateEquipmentPower,
   getEquippedPetTemplate,
   getItemEffectiveStats,
+  resolveDefaultComparisonSlot,
 } from '../systems/stats';
 import { formatCountdownMs } from '../systems/worldEvents';
 import type {
@@ -149,6 +152,7 @@ export interface PanelCallbacks {
 export class PanelManager {
   activeModal: ModalType = null;
   selectedItemUid: string | null = null;
+  selectedCompareRingSlot: 'ring1' | 'ring2' | null = null;
   selectedBagPage = 0; // 0 = main bag, 1..2 = expanded storage tabs
   enhanceTargetUid: string | null = null;
   chaosTab: ChaosTabType = 'wings';
@@ -517,6 +521,7 @@ export class PanelManager {
         `;
         box.addEventListener('click', () => {
           this.selectedItemUid = item.uid;
+          this.selectedCompareRingSlot = null;
           this.render();
         });
       } else {
@@ -614,6 +619,7 @@ export class PanelManager {
         `;
         box.addEventListener('click', () => {
           this.selectedItemUid = item.uid;
+          this.selectedCompareRingSlot = null;
           this.render();
         });
       } else {
@@ -633,6 +639,25 @@ export class PanelManager {
     const req = checkItemRequirements(p, tpl);
     const isExc = item.excellentAffixes.length > 0;
     const glow = getGlowTier(item.enhanceLevel);
+
+    const wrap = document.createElement('div');
+    const isBagEquip = !equippedSlot && Boolean(tpl.slot);
+    const isRingItem = tpl.slot === 'ring1' || tpl.slot === 'ring2';
+    let compareSlot: EquipSlot | null = null;
+    if (isBagEquip) {
+      if (isRingItem && this.selectedCompareRingSlot) {
+        compareSlot = this.selectedCompareRingSlot;
+      } else {
+        compareSlot = resolveDefaultComparisonSlot(p, item);
+      }
+    }
+    const equippedToCompare = compareSlot ? (p.equipment[compareSlot] ?? null) : null;
+    const comparison =
+      isBagEquip && compareSlot
+        ? compareEquipmentItems(item, equippedToCompare, compareSlot, p.level)
+        : null;
+
+    wrap.className = comparison ? 'mu-compare-layout' : 'mu-compare-single';
 
     const card = document.createElement('div');
     card.className = `mu-item-card ${isExc ? 'exc' : ''}`;
@@ -668,8 +693,26 @@ export class PanelManager {
       }
     }
 
+    const powerBadgeHtml = comparison
+      ? `<span class="mu-power-badge ${
+          comparison.powerDelta > 0 ? 'up' : comparison.powerDelta < 0 ? 'down' : 'flat'
+        }">預估戰力 ${
+          comparison.powerDelta > 0
+            ? `▲ +${comparison.powerDelta}`
+            : comparison.powerDelta < 0
+              ? `▼ ${comparison.powerDelta}`
+              : '— 持平'
+        }</span>`
+      : tpl.slot
+        ? `<span class="mu-power-badge flat">戰力 ${estimateEquipmentPower(item, p.level)}</span>`
+        : '';
+
     card.innerHTML = `
-      <div class="mu-item-card-title ${isExc ? 'exc' : ''}">${fullName}</div>
+      <div class="mu-item-card-head">
+        <div class="mu-item-card-title ${isExc ? 'exc' : ''}">${fullName}</div>
+        ${powerBadgeHtml}
+      </div>
+      <div class="mu-item-origin-tag">${equippedSlot ? '✓ 目前身上穿戴中' : isBagEquip ? '🎒 背包裝備（點擊下方穿戴可替換）' : '🎒 背包物品'}</div>
       <div class="mu-pill-row">
         ${isExc ? `<span class="mu-pill exc">${getExcellentRarityLabel(item.excellentAffixes.length)} (${item.excellentAffixes.length}詞條)</span>` : ''}
         ${item.hasSkill ? `<span class="mu-pill skill">★ 武器技能</span>` : ''}
@@ -770,9 +813,10 @@ export class PanelManager {
         equipBtn.disabled = !req.met;
         equipBtn.addEventListener('click', () => {
           const targetSlot: EquipSlot =
-            tpl.slot === 'ring1' && p.equipment.ring1 && !p.equipment.ring2
+            compareSlot ??
+            (tpl.slot === 'ring1' && p.equipment.ring1 && !p.equipment.ring2
               ? 'ring2'
-              : tpl.slot!;
+              : tpl.slot!);
           const prev = p.equipment[targetSlot];
           const bagIdx = p.inventory.findIndex((i) => i.uid === item.uid);
           if (bagIdx === -1) return;
@@ -824,7 +868,91 @@ export class PanelManager {
     }
 
     card.append(actions);
-    return card;
+    wrap.append(card);
+
+    if (comparison && compareSlot) {
+      const cmpCard = document.createElement('div');
+      const eqItem = comparison.equipped;
+      const eqIsExc = Boolean(eqItem && eqItem.excellentAffixes.length > 0);
+      cmpCard.className = `mu-item-card mu-item-compare-card ${eqIsExc ? 'exc' : ''}`;
+
+      const slotLabel = SLOT_LABELS.find((s) => s.slot === compareSlot)?.label ?? compareSlot;
+      const eqTpl = eqItem ? getItemTemplate(eqItem.templateId) : null;
+      const eqFullName =
+        eqItem && eqTpl
+          ? `${eqIsExc ? '卓越 ' : ''}${eqTpl.name}${eqItem.enhanceLevel > 0 ? ` +${eqItem.enhanceLevel}` : ''}`
+          : '目前欄位未裝備';
+
+      const deltaRowsHtml = comparison.metrics
+        .map((m) => {
+          const cls = m.delta > 0 ? 'up' : m.delta < 0 ? 'down' : 'flat';
+          const arrow = m.delta > 0 ? '▲ ' : m.delta < 0 ? '▼ ' : '— ';
+          return `
+            <div class="mu-cmp-row">
+              <span class="mu-cmp-label">${m.label}</span>
+              <span class="mu-cmp-vals">${m.equippedDisplay} → <strong>${m.candidateDisplay}</strong></span>
+              <span class="mu-cmp-delta ${cls}">${arrow}${m.deltaText}</span>
+            </div>
+          `;
+        })
+        .join('');
+
+      const powerCls =
+        comparison.powerDelta > 0 ? 'up' : comparison.powerDelta < 0 ? 'down' : 'flat';
+      const powerArrow =
+        comparison.powerDelta > 0 ? '▲ ' : comparison.powerDelta < 0 ? '▼ ' : '— ';
+      const powerSigned =
+        comparison.powerDelta > 0 ? `+${comparison.powerDelta}` : `${comparison.powerDelta}`;
+
+      cmpCard.innerHTML = `
+        <div class="mu-item-card-head">
+          <div class="mu-cmp-header-title">⚖️ 身上裝備對比（${slotLabel}）</div>
+          ${
+            isRingItem
+              ? `<div class="mu-ring-toggle">
+                  <button type="button" class="mu-btn sm ${compareSlot === 'ring1' ? '' : 'secondary'}" data-ring-slot="ring1">左戒${p.equipment.ring1 ? '' : '(空)'}</button>
+                  <button type="button" class="mu-btn sm ${compareSlot === 'ring2' ? '' : 'secondary'}" data-ring-slot="ring2">右戒${p.equipment.ring2 ? '' : '(空)'}</button>
+                </div>`
+              : ''
+          }
+        </div>
+        <div class="mu-cmp-equipped-name ${eqIsExc ? 'exc' : ''}">
+          ${eqItem ? `已裝備：${eqFullName}` : `目前【${slotLabel}】為空，穿戴可直接提升戰力`}
+        </div>
+        ${
+          eqItem
+            ? `<div class="mu-pill-row">
+                ${eqIsExc ? `<span class="mu-pill exc">卓越 (${eqItem.excellentAffixes.length}詞條)</span>` : ''}
+                ${eqItem.hasSkill ? `<span class="mu-pill skill">武器技能</span>` : ''}
+                ${eqItem.hasLuck ? `<span class="mu-pill luck">幸運</span>` : ''}
+                ${eqItem.optionLevel > 0 ? `<span class="mu-pill opt">追加 +${eqItem.optionLevel}</span>` : ''}
+              </div>`
+            : ''
+        }
+        <div class="mu-cmp-grid">
+          ${deltaRowsHtml}
+          <div class="mu-cmp-row total">
+            <span class="mu-cmp-label">預估戰力</span>
+            <span class="mu-cmp-vals">${comparison.equippedPower} → <strong>${comparison.candidatePower}</strong></span>
+            <span class="mu-cmp-delta ${powerCls}">${powerArrow}${powerSigned}</span>
+          </div>
+        </div>
+      `;
+
+      if (isRingItem) {
+        cmpCard.querySelectorAll<HTMLButtonElement>('[data-ring-slot]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const target = btn.getAttribute('data-ring-slot') as 'ring1' | 'ring2';
+            this.selectedCompareRingSlot = target;
+            this.render();
+          });
+        });
+      }
+
+      wrap.append(cmpCard);
+    }
+
+    return wrap;
   }
 
   private renderEnhance(body: HTMLElement): void {
@@ -2607,7 +2735,8 @@ export class PanelManager {
           </label>
           <label class="mu-toggle-row">
             <div>
-              <span style="color:#cbd5e1;font-weight:700">⚔️ 普通裝備／一般白裝</span>
+              <span style="color:#cbd5e1;font-weight:700">⚔️ 普通白裝（非卓越裝備）</span>
+              <div class="mu-list-sub">關閉後所有無卓越詞條的普通裝備（含一般強化／幸運／追加）皆不自動拾取</div>
             </div>
             <input id="cfg-loot-normal" type="checkbox" ${filter.normalEquip ? 'checked' : ''} ${auto.autoLoot ? '' : 'disabled'} />
           </label>
@@ -2617,11 +2746,12 @@ export class PanelManager {
             </div>
             <input id="cfg-loot-excellent" type="checkbox" ${filter.excellentEquip ? 'checked' : ''} ${auto.autoLoot ? '' : 'disabled'} />
           </label>
-          <label class="mu-toggle-row">
+          <label class="mu-toggle-row ${filter.normalEquip ? '' : 'dimmed'}">
             <div>
-              <span style="color:#38bdf8;font-weight:700">🍀 幸運／追加屬性裝備</span>
+              <span style="color:#38bdf8;font-weight:700">🍀 幸運／追加普通裝備</span>
+              <div class="mu-list-sub">僅在勾選「普通白裝」時生效；取消普通白裝即一併忽略</div>
             </div>
-            <input id="cfg-loot-luckopt" type="checkbox" ${filter.luckOptionEquip ? 'checked' : ''} ${auto.autoLoot ? '' : 'disabled'} />
+            <input id="cfg-loot-luckopt" type="checkbox" ${filter.normalEquip && filter.luckOptionEquip ? 'checked' : ''} ${auto.autoLoot && filter.normalEquip ? '' : 'disabled'} />
           </label>
           <label class="mu-toggle-row">
             <div>
@@ -2671,17 +2801,26 @@ export class PanelManager {
         filter.skillbooks = true;
         filter.normalEquip = false;
         filter.excellentEquip = true;
-        filter.luckOptionEquip = true;
+        filter.luckOptionEquip = false;
         filter.potions = false;
         this.world.flushSave();
-        this.cb.onToast('已套用「僅撿稀有與金幣」過濾規則', 'gold');
+        this.cb.onToast('已套用「僅撿稀有與金幣」過濾規則（不撿任何白裝）', 'gold');
         this.render();
       });
 
       bindFilter('#cfg-loot-zen', 'zen');
       bindFilter('#cfg-loot-materials', 'materials');
       bindFilter('#cfg-loot-skillbooks', 'skillbooks');
-      bindFilter('#cfg-loot-normal', 'normalEquip');
+      const normalEl = lootSec.querySelector('#cfg-loot-normal') as HTMLInputElement;
+      normalEl.addEventListener('change', () => {
+        filter.normalEquip = normalEl.checked;
+        if (!normalEl.checked) {
+          filter.luckOptionEquip = false;
+        }
+        this.world.flushSave();
+        this.cb.onRefresh();
+        this.render();
+      });
       bindFilter('#cfg-loot-excellent', 'excellentEquip');
       bindFilter('#cfg-loot-luckopt', 'luckOptionEquip');
       bindFilter('#cfg-loot-potions', 'potions');

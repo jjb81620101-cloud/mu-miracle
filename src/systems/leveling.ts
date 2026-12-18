@@ -11,8 +11,11 @@ export const MAX_MASTER_LEVEL = 200; // Reserved hook for Phase 2+/Master Tree
 export function expRequiredForLevel(level: number): number {
   const lv = Math.max(1, Math.min(MAX_NORMAL_LEVEL, Math.floor(level)));
   if (lv >= MAX_NORMAL_LEVEL) return 0;
-  // Classic cubic-like MU curve: fast early levels (1-50), steady mid (50-250), epic endgame (250-400)
-  return Math.floor(100 + lv * lv * 22 + Math.pow(lv, 3) * 0.45);
+  // Authentic MU 1–400 pacing (calibrated for durable progression even with 5-man AI party +64% EXP):
+  // Smooth early warm-up (1-20), steady mid-tier (20-60), rewarding 2nd-job grind (60-150), epic endgame (150-400).
+  const base = 260 + lv * 35 + lv * lv * 50 + Math.pow(lv, 3) * 1.15;
+  const lateRamp = lv > 150 ? Math.pow(lv - 150, 2.25) * 3.5 : 0;
+  return Math.floor(base + lateRamp);
 }
 
 /**
