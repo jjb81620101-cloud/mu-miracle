@@ -1,0 +1,1009 @@
+import { CLASS_LIST, CLASSES, getClassDisplayName } from '../data/classes';
+import { getGlowTier } from '../data/enhancement';
+import { ALL_EXC_AFFIXES, getExcellentRarityLabel } from '../data/excellent';
+import { getItemTemplate, getShopCatalog } from '../data/items';
+import { MAP_ORDER, MAPS } from '../data/maps';
+import type { GameWorld } from '../engine/world';
+import {
+  acceptClassChangeQuest,
+  completeClassChangeQuest,
+  getClassChangeStatus,
+} from '../systems/classChange';
+import {
+  applyJewelOfLife,
+  countJewels,
+  executeEnhance,
+  previewEnhance,
+  previewLifeOption,
+} from '../systems/enhancement';
+import {
+  allocateStat,
+  getStatResetCost,
+  resetPlayerStats,
+} from '../systems/leveling';
+import {
+  addItemToInventory,
+  createItemInstance,
+  getMaxInventorySlots,
+} from '../systems/loot';
+import {
+  checkItemRequirements,
+  getItemEffectiveStats,
+  hasEquippedWings,
+} from '../systems/stats';
+import type { ClassId, EquipSlot, ItemInstance, StatKey } from '../types/game';
+import { renderMinimapCanvas } from './minimap';
+
+export type ModalType =
+  | null
+  | 'character'
+  | 'inventory'
+  | 'enhance'
+  | 'teleport'
+  | 'shop'
+  | 'minimap'
+  | 'priestess'
+  | 'auto_config';
+
+const SLOT_LABELS: Array<{ slot: EquipSlot; label: string }> = [
+  { slot: 'mainHand', label: '主武器' },
+  { slot: 'offHand', label: '副手/盾' },
+  { slot: 'helm', label: '頭盔' },
+  { slot: 'armor', label: '鎧甲' },
+  { slot: 'pants', label: '護腿' },
+  { slot: 'gloves', label: '護手' },
+  { slot: 'boots', label: '戰靴' },
+  { slot: 'wings', label: '翅膀' },
+  { slot: 'pet', label: '寵物' },
+  { slot: 'necklace', label: '項鍊' },
+  { slot: 'ring1', label: '左戒' },
+  { slot: 'ring2', label: '右戒' },
+];
+
+export interface PanelCallbacks {
+  onToast: (msg: string, tone?: 'info' | 'gold' | 'green' | 'danger') => void;
+  onSwitchClass: (classId: ClassId) => void;
+  onRefresh: () => void;
+}
+
+export class PanelManager {
+  activeModal: ModalType = null;
+  selectedItemUid: string | null = null;
+  selectedBagPage = 0; // 0 = main bag, 1..2 = expanded storage tabs
+  enhanceTargetUid: string | null = null;
+  bigMinimapCanvas: HTMLCanvasElement | null = null;
+
+  private readonly host: HTMLElement;
+  private readonly world: GameWorld;
+  private readonly cb: PanelCallbacks;
+
+  constructor(host: HTMLElement, world: GameWorld, cb: PanelCallbacks) {
+    this.host = host;
+    this.world = world;
+    this.cb = cb;
+  }
+
+  open(modal: ModalType): void {
+    this.activeModal = modal;
+    if (modal === 'enhance' && !this.enhanceTargetUid) {
+      this.enhanceTargetUid =
+        this.world.player.equipment.mainHand?.uid ??
+        this.world.player.equipment.armor?.uid ??
+        null;
+    }
+    this.render();
+  }
+
+  close(): void {
+    this.activeModal = null;
+    this.bigMinimapCanvas = null;
+    this.host.innerHTML = '';
+  }
+
+  render(): void {
+    if (!this.activeModal) {
+      this.host.innerHTML = '';
+      this.bigMinimapCanvas = null;
+      return;
+    }
+
+    const titleMap: Record<Exclude<ModalType, null>, string> = {
+      character: '⚔️ 角色屬性與轉職',
+      inventory: '🎒 背包紙娃娃與擴充倉庫',
+      enhance: '💎 寶石強化與追加系統',
+      teleport: '🌀 奇蹟大陸傳送陣',
+      shop: '🛒 城鎮商店與裝備修理',
+      minimap: `🗺️ ${this.world.map.name} 全景小地圖（點擊尋路）`,
+      priestess: '✨ 冰風谷祭司賽維娜 · 轉職聖殿',
+      auto_config: '⚙️ 掛機與自動喝藥設定',
+    };
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'mu-modal-backdrop';
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) this.close();
+    });
+
+    const modal = document.createElement('div');
+    modal.className = 'mu-modal';
+
+    const header = document.createElement('div');
+    header.className = 'mu-modal-header';
+    const h3 = document.createElement('h3');
+    h3.className = 'mu-modal-title';
+    h3.textContent = titleMap[this.activeModal];
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'mu-close-btn';
+    closeBtn.textContent = '✕';
+    closeBtn.addEventListener('click', () => this.close());
+    header.append(h3, closeBtn);
+
+    const body = document.createElement('div');
+    body.className = 'mu-modal-body';
+
+    switch (this.activeModal) {
+      case 'character':
+        this.renderCharacter(body);
+        break;
+      case 'inventory':
+        this.renderInventory(body);
+        break;
+      case 'enhance':
+        this.renderEnhance(body);
+        break;
+      case 'teleport':
+        this.renderTeleport(body);
+        break;
+      case 'shop':
+        this.renderShop(body);
+        break;
+      case 'minimap':
+        this.renderBigMinimap(body);
+        break;
+      case 'priestess':
+        this.renderPriestess(body);
+        break;
+      case 'auto_config':
+        this.renderAutoConfig(body);
+        break;
+    }
+
+    modal.append(header, body);
+    backdrop.append(modal);
+    this.host.innerHTML = '';
+    this.host.append(backdrop);
+  }
+
+  private renderCharacter(body: HTMLElement): void {
+    const p = this.world.player;
+    const d = this.world.derived;
+    const cls = CLASSES[p.classId];
+
+    // Section 1: Summary & Stat Allocation
+    const statSec = document.createElement('div');
+    statSec.className = 'mu-section';
+    statSec.innerHTML = `
+      <div class="mu-section-title">
+        <span>${p.name} · ${getClassDisplayName(p.classId, p.jobTier)} (Lv.${p.level}/400)</span>
+        <span style="color:#4ade80">剩餘點數：${p.freeStatPoints}</span>
+      </div>
+      <div class="mu-list-sub">每級獲得 ${cls.pointsPerLevel} 點屬性 · 大師等級預留：Lv.${p.masterLevel}</div>
+    `;
+
+    const statDefs: Array<{ key: StatKey; label: string; desc: string }> = [
+      { key: 'str', label: '力量 STR', desc: '物理攻擊 / 裝備門檻' },
+      { key: 'agi', label: '敏捷 AGI', desc: '防禦 / 攻速 / 弓攻 / 防率' },
+      { key: 'vit', label: '體力 VIT', desc: '最大生命 HP' },
+      { key: 'ene', label: '智力 ENE', desc: '魔法攻擊 / MP / 智弓光環' },
+    ];
+    if (cls.hasCommand) {
+      statDefs.push({ key: 'cmd', label: '統率 CMD', desc: '聖導專屬・指揮技 / 暴擊' });
+    }
+
+    for (const s of statDefs) {
+      const row = document.createElement('div');
+      row.className = 'mu-stat-row';
+      row.innerHTML = `
+        <div>
+          <strong>${s.label}</strong>：<span style="color:#fde047;font-weight:800">${p.stats[s.key]}</span>
+          <div class="mu-list-sub">${s.desc}</div>
+        </div>
+      `;
+      const btns = document.createElement('div');
+      btns.className = 'mu-stat-btns';
+      for (const amt of [1, 10]) {
+        const b = document.createElement('button');
+        b.className = 'mu-btn sm';
+        b.textContent = `+${amt}`;
+        b.disabled = p.freeStatPoints < amt;
+        b.addEventListener('click', () => {
+          if (allocateStat(p, s.key, amt)) {
+            this.world.recomputeStats();
+            this.world.markDirty();
+            this.render();
+          }
+        });
+        btns.append(b);
+      }
+      row.append(btns);
+      statSec.append(row);
+    }
+
+    const resetCost = getStatResetCost(p.level);
+    const resetBtn = document.createElement('button');
+    resetBtn.className = 'mu-btn secondary sm';
+    resetBtn.textContent =
+      resetCost === 0
+        ? '🔄 免費無懲罰洗點 (Lv.50 前免費)'
+        : `🔄 無懲罰洗點 (${resetCost.toLocaleString()} Zen)`;
+    resetBtn.addEventListener('click', () => {
+      const res = resetPlayerStats(p);
+      if (res.ok) {
+        this.world.recomputeStats();
+        this.world.markDirty();
+        this.cb.onToast('屬性點數已完整歸還，可自由重配流派！', 'green');
+        this.render();
+      } else {
+        this.cb.onToast(res.reason ?? '洗點失敗', 'danger');
+      }
+    });
+    statSec.append(resetBtn);
+    body.append(statSec);
+
+    // Section 2: Derived Combat Stats
+    const derSec = document.createElement('div');
+    derSec.className = 'mu-section';
+    derSec.innerHTML = `
+      <div class="mu-section-title"><span>實戰衍生屬性</span><span>擊殺：${p.killsTotal}</span></div>
+      <div class="mu-derived-grid">
+        <div class="mu-derived-cell"><span>物理攻擊</span><strong>${d.physAtkMin} ~ ${d.physAtkMax}</strong></div>
+        <div class="mu-derived-cell"><span>魔法攻擊</span><strong>${d.magicAtkMin} ~ ${d.magicAtkMax}</strong></div>
+        <div class="mu-derived-cell"><span>防禦力</span><strong>${d.defense}</strong></div>
+        <div class="mu-derived-cell"><span>防禦成功率</span><strong>${d.defenseRate}</strong></div>
+        <div class="mu-derived-cell"><span>攻擊速度</span><strong>${d.attackSpeed.toFixed(2)}x</strong></div>
+        <div class="mu-derived-cell"><span>暴擊機率</span><strong style="color:#facc15">${Math.round(d.critRate * 100)}%</strong></div>
+        <div class="mu-derived-cell"><span>卓越一擊率</span><strong style="color:#4ade80">${Math.round(d.excRate * 100)}%</strong></div>
+        <div class="mu-derived-cell"><span>傷害減少</span><strong>${Math.round(d.damageReduction * 100)}%</strong></div>
+        <div class="mu-derived-cell"><span>傷害反射</span><strong>${Math.round(d.damageReflect * 100)}%</strong></div>
+        <div class="mu-derived-cell"><span>翅膀增傷/吸收</span><strong>+${Math.round(d.wingDmgBonus * 100)}% / ${Math.round(d.wingDmgAbsorb * 100)}%</strong></div>
+      </div>
+      ${
+        d.setBonusDesc.length > 0
+          ? `<div class="mu-exc-list">${d.setBonusDesc.map((s) => `★ ${s}`).join('<br>')}</div>`
+          : `<div class="mu-list-sub">穿戴同系列防具 2/4/5 件可觸發套裝加成</div>`
+      }
+    `;
+    body.append(derSec);
+
+    // Section 3: Class Change Preview
+    const ccSec = document.createElement('div');
+    ccSec.className = 'mu-section';
+    const ccStatus = getClassChangeStatus(p);
+    ccSec.innerHTML = `
+      <div class="mu-section-title"><span>轉職進度（二轉 Lv.150 / 三轉大師 Lv.400）</span></div>
+      <div style="font-size:12px">${ccStatus.summary}</div>
+    `;
+    const ccBtn = document.createElement('button');
+    ccBtn.className = 'mu-btn sm';
+    ccBtn.textContent = '前往冰風谷祭司轉職介面';
+    ccBtn.addEventListener('click', () => this.open('priestess'));
+    ccSec.append(ccBtn);
+    body.append(ccSec);
+
+    // Section 4: Switch / Try All 5 Classic Classes
+    const clsSec = document.createElement('div');
+    clsSec.className = 'mu-section';
+    clsSec.innerHTML = `<div class="mu-section-title"><span>切換 / 重開五大經典職業</span></div>`;
+    const grid = document.createElement('div');
+    grid.className = 'mu-class-grid';
+    for (const c of CLASS_LIST) {
+      const card = document.createElement('div');
+      card.className = `mu-class-card ${c.id === p.classId ? 'active' : ''}`;
+      card.innerHTML = `
+        <div>
+          <strong style="color:${c.accentColor}">${c.names[0]}</strong>
+          <span class="mu-list-sub"> (${c.pointsPerLevel}點/級${c.hasSecondJob ? '' : ' · 無二轉直三轉'})</span>
+          <div class="mu-list-sub">${c.description}</div>
+        </div>
+      `;
+      const btn = document.createElement('button');
+      btn.className = 'mu-btn sm secondary';
+      btn.textContent = c.id === p.classId ? '目前職業' : '選擇';
+      btn.disabled = c.id === p.classId;
+      btn.addEventListener('click', () => {
+        this.cb.onSwitchClass(c.id);
+        this.render();
+      });
+      card.append(btn);
+      grid.append(card);
+    }
+    clsSec.append(grid);
+    body.append(clsSec);
+  }
+
+  private renderInventory(body: HTMLElement): void {
+    const p = this.world.player;
+
+    // 1. 12-Slot Paperdoll
+    const pdSec = document.createElement('div');
+    pdSec.className = 'mu-section';
+    pdSec.innerHTML = `<div class="mu-section-title"><span>裝備紙娃娃（12 格）</span><span class="mu-zen-txt">${p.zen.toLocaleString()} Zen</span></div>`;
+
+    const pdGrid = document.createElement('div');
+    pdGrid.className = 'mu-paperdoll';
+    for (const s of SLOT_LABELS) {
+      const item = p.equipment[s.slot];
+      const box = document.createElement('div');
+      const isExc = Boolean(item && item.excellentAffixes.length > 0);
+      box.className = `mu-slot-box ${isExc ? 'excellent' : ''} ${item && item.uid === this.selectedItemUid ? 'selected' : ''}`;
+      if (item) {
+        const tpl = getItemTemplate(item.templateId);
+        box.innerHTML = `
+          ${item.enhanceLevel > 0 ? `<span class="mu-slot-enh">+${item.enhanceLevel}</span>` : ''}
+          <span class="mu-slot-tag">${s.label}</span>
+          <span class="mu-slot-name ${isExc ? 'exc' : ''}">${tpl.name}</span>
+        `;
+        box.addEventListener('click', () => {
+          this.selectedItemUid = item.uid;
+          this.render();
+        });
+      } else {
+        box.innerHTML = `<span class="mu-slot-tag">${s.label}</span><span class="mu-list-sub">空</span>`;
+      }
+      pdGrid.append(box);
+    }
+    pdSec.append(pdGrid);
+    body.append(pdSec);
+
+    // 2. Selected Item Large Detail Tooltip Card
+    const selectedInfo = this.findItemByUid(this.selectedItemUid);
+    if (selectedInfo) {
+      body.append(this.buildItemDetailCard(selectedInfo.item, selectedInfo.equippedSlot));
+    }
+
+    // 3. Bag & Expanded Storage Tabs (warehouse simplified as expandable bag pages)
+    const bagSec = document.createElement('div');
+    bagSec.className = 'mu-section';
+    const maxSlots = getMaxInventorySlots(p.storagePagesUnlocked);
+    bagSec.innerHTML = `
+      <div class="mu-section-title">
+        <span>背包與擴充倉庫（${p.inventory.length}/${maxSlots}）</span>
+      </div>
+    `;
+
+    const tabRow = document.createElement('div');
+    tabRow.className = 'mu-bag-tabs';
+    for (let page = 0; page < 3; page++) {
+      const unlocked = page < p.storagePagesUnlocked;
+      const tb = document.createElement('button');
+      tb.className = `mu-btn sm ${this.selectedBagPage === page ? '' : 'secondary'}`;
+      if (unlocked) {
+        tb.textContent = page === 0 ? '主背包' : `擴充倉 ${page}`;
+        tb.addEventListener('click', () => {
+          this.selectedBagPage = page;
+          this.render();
+        });
+      } else {
+        const cost = page === 1 ? 15000 : 40000;
+        tb.textContent = `🔓 擴充倉 ${page} (${cost.toLocaleString()} Zen)`;
+        tb.addEventListener('click', () => {
+          if (p.zen < cost) {
+            this.cb.onToast(`金幣不足（需 ${cost.toLocaleString()} Zen）`, 'danger');
+            return;
+          }
+          p.zen -= cost;
+          p.storagePagesUnlocked = Math.min(3, p.storagePagesUnlocked + 1);
+          this.selectedBagPage = page;
+          this.world.markDirty();
+          this.cb.onToast(`成功解鎖擴充倉庫第 ${page} 頁！`, 'gold');
+          this.render();
+        });
+      }
+      tabRow.append(tb);
+    }
+    bagSec.append(tabRow);
+
+    const bagGrid = document.createElement('div');
+    bagGrid.className = 'mu-bag-grid';
+    const startIdx = this.selectedBagPage * 24;
+    const pageItems = p.inventory.slice(startIdx, startIdx + 24);
+    for (let i = 0; i < 24; i++) {
+      const item = pageItems[i];
+      const box = document.createElement('div');
+      if (item) {
+        const tpl = getItemTemplate(item.templateId);
+        const isExc = item.excellentAffixes.length > 0;
+        box.className = `mu-slot-box ${isExc ? 'excellent' : ''} ${tpl.category === 'jewel' ? 'jewel' : ''} ${item.uid === this.selectedItemUid ? 'selected' : ''}`;
+        box.innerHTML = `
+          ${item.enhanceLevel > 0 ? `<span class="mu-slot-enh">+${item.enhanceLevel}</span>` : ''}
+          <span class="mu-slot-name ${isExc ? 'exc' : ''}">${tpl.name}</span>
+          ${item.quantity > 1 ? `<span class="mu-slot-qty">x${item.quantity}</span>` : ''}
+        `;
+        box.addEventListener('click', () => {
+          this.selectedItemUid = item.uid;
+          this.render();
+        });
+      } else {
+        box.className = 'mu-slot-box';
+        box.innerHTML = `<span class="mu-list-sub">·</span>`;
+      }
+      bagGrid.append(box);
+    }
+    bagSec.append(bagGrid);
+    body.append(bagSec);
+  }
+
+  private buildItemDetailCard(item: ItemInstance, equippedSlot: EquipSlot | null): HTMLElement {
+    const p = this.world.player;
+    const tpl = getItemTemplate(item.templateId);
+    const eff = getItemEffectiveStats(item);
+    const req = checkItemRequirements(p, tpl);
+    const isExc = item.excellentAffixes.length > 0;
+    const glow = getGlowTier(item.enhanceLevel);
+
+    const card = document.createElement('div');
+    card.className = `mu-item-card ${isExc ? 'exc' : ''}`;
+
+    const fullName = `${isExc ? '卓越 ' : ''}${tpl.name}${item.enhanceLevel > 0 ? ` +${item.enhanceLevel}` : ''}`;
+    const statsLines: string[] = [];
+    if (eff.atkMax > 0) statsLines.push(`物理攻擊力：${eff.atkMin} ~ ${eff.atkMax}`);
+    if (eff.magicPct > 0) statsLines.push(`魔力增幅：+${eff.magicPct}%`);
+    if (eff.defense > 0) statsLines.push(`防禦力：+${eff.defense}`);
+    if (tpl.wingDmgPct) {
+      statsLines.push(`翅膀增傷：+${tpl.wingDmgPct + item.enhanceLevel * 2}% ｜ 傷害吸收：+${tpl.wingAbsorbPct! + Math.round(item.enhanceLevel * 1.5)}%`);
+    }
+    if (tpl.category === 'weapon' || tpl.category === 'armor' || tpl.category === 'wings') {
+      statsLines.push(`耐久度：${item.durability}/${item.maxDurability} ｜ 發光階梯：${glow.label}`);
+    }
+
+    card.innerHTML = `
+      <div class="mu-item-card-title ${isExc ? 'exc' : ''}">${fullName}</div>
+      <div class="mu-pill-row">
+        ${isExc ? `<span class="mu-pill exc">${getExcellentRarityLabel(item.excellentAffixes.length)} (${item.excellentAffixes.length}詞條)</span>` : ''}
+        ${item.hasSkill ? `<span class="mu-pill skill">★ 武器技能</span>` : ''}
+        ${item.hasLuck ? `<span class="mu-pill luck">★ 幸運 (暴擊+5% / 強化+25%)</span>` : ''}
+        ${item.optionLevel > 0 ? `<span class="mu-pill opt">★ 追加 +${item.optionLevel}</span>` : ''}
+      </div>
+      ${statsLines.map((l) => `<div>${l}</div>`).join('')}
+      ${
+        isExc
+          ? `<div class="mu-exc-list">${item.excellentAffixes
+              .map((id) => `◆ ${ALL_EXC_AFFIXES[id]?.label ?? id}`)
+              .join('<br>')}</div>`
+          : ''
+      }
+      <div class="${req.met ? 'mu-req-met' : 'mu-req-fail'}">
+        ${req.met ? '✓ 屬性與等級需求已達成' : `✕ 需求未達：${req.missing.join('、')}`}
+      </div>
+      <div class="mu-list-sub">${tpl.description}</div>
+    `;
+
+    const actions = document.createElement('div');
+    actions.className = 'mu-card-actions';
+
+    if (tpl.slot) {
+      if (equippedSlot) {
+        const unequipBtn = document.createElement('button');
+        unequipBtn.className = 'mu-btn sm secondary';
+        unequipBtn.textContent = '卸下裝備';
+        unequipBtn.addEventListener('click', () => {
+          if (addItemToInventory(p, item)) {
+            delete p.equipment[equippedSlot];
+            this.world.recomputeStats();
+            this.world.markDirty();
+            this.render();
+          } else {
+            this.cb.onToast('背包已滿！', 'danger');
+          }
+        });
+        actions.append(unequipBtn);
+      } else {
+        const equipBtn = document.createElement('button');
+        equipBtn.className = 'mu-btn sm success';
+        equipBtn.textContent = '穿戴裝備';
+        equipBtn.disabled = !req.met;
+        equipBtn.addEventListener('click', () => {
+          const targetSlot: EquipSlot =
+            tpl.slot === 'ring1' && p.equipment.ring1 && !p.equipment.ring2
+              ? 'ring2'
+              : tpl.slot!;
+          const prev = p.equipment[targetSlot];
+          const bagIdx = p.inventory.findIndex((i) => i.uid === item.uid);
+          if (bagIdx === -1) return;
+          p.inventory.splice(bagIdx, 1);
+          p.equipment[targetSlot] = item;
+          if (prev) p.inventory.push(prev);
+          this.world.recomputeStats();
+          this.world.markDirty();
+          this.cb.onToast(`已裝備「${fullName}」`, 'gold');
+          this.render();
+        });
+        actions.append(equipBtn);
+      }
+
+      if (tpl.category === 'weapon' || tpl.category === 'armor' || tpl.category === 'wings') {
+        const enhBtn = document.createElement('button');
+        enhBtn.className = 'mu-btn sm';
+        enhBtn.textContent = '💎 前往強化';
+        enhBtn.addEventListener('click', () => {
+          this.enhanceTargetUid = item.uid;
+          this.open('enhance');
+        });
+        actions.append(enhBtn);
+      }
+    }
+
+    if (!equippedSlot && tpl.category !== 'quest') {
+      const sellValue = Math.max(
+        20,
+        Math.round(
+          tpl.buyPrice *
+            0.35 *
+            (1 + item.enhanceLevel * 0.2 + item.excellentAffixes.length * 0.5) *
+            item.quantity
+        )
+      );
+      const sellBtn = document.createElement('button');
+      sellBtn.className = 'mu-btn sm danger';
+      sellBtn.textContent = `販售 (+${sellValue.toLocaleString()} Zen)`;
+      sellBtn.addEventListener('click', () => {
+        const idx = p.inventory.findIndex((i) => i.uid === item.uid);
+        if (idx !== -1) {
+          p.inventory.splice(idx, 1);
+          p.zen += sellValue;
+          this.selectedItemUid = null;
+          this.world.markDirty();
+          this.cb.onToast(`已售出，獲得 ${sellValue.toLocaleString()} Zen`, 'gold');
+          this.render();
+        }
+      });
+      actions.append(sellBtn);
+    }
+
+    card.append(actions);
+    return card;
+  }
+
+  private renderEnhance(body: HTMLElement): void {
+    const p = this.world.player;
+    const jewels = countJewels(p);
+
+    // 1. Jewel Inventory Bar
+    const jSec = document.createElement('div');
+    jSec.className = 'mu-section';
+    jSec.innerHTML = `
+      <div class="mu-section-title"><span>持有寶石</span><span class="mu-zen-txt">${p.zen.toLocaleString()} Zen</span></div>
+      <div class="mu-jewel-strip">
+        <span class="mu-jewel-chip">祝福：${jewels.bless}</span>
+        <span class="mu-jewel-chip">靈魂：${jewels.soul}</span>
+        <span class="mu-jewel-chip">生命：${jewels.life}</span>
+        <span class="mu-jewel-chip">瑪雅：${jewels.chaos}</span>
+        <span class="mu-jewel-chip">創造：${jewels.creation}</span>
+      </div>
+    `;
+    body.append(jSec);
+
+    // 2. Pickable Enhanceable Gear (equipped + bag)
+    const candidates: Array<{ item: ItemInstance; tag: string }> = [];
+    for (const s of SLOT_LABELS) {
+      const it = p.equipment[s.slot];
+      if (!it) continue;
+      const tpl = getItemTemplate(it.templateId);
+      if (tpl.category === 'weapon' || tpl.category === 'armor' || tpl.category === 'wings') {
+        candidates.push({ item: it, tag: `已裝·${s.label}` });
+      }
+    }
+    for (const it of p.inventory) {
+      const tpl = getItemTemplate(it.templateId);
+      if (tpl.category === 'weapon' || tpl.category === 'armor' || tpl.category === 'wings') {
+        candidates.push({ item: it, tag: '背包' });
+      }
+    }
+
+    const pickSec = document.createElement('div');
+    pickSec.className = 'mu-section';
+    pickSec.innerHTML = `<div class="mu-section-title"><span>選擇欲強化裝備</span></div>`;
+    const grid = document.createElement('div');
+    grid.className = 'mu-bag-grid';
+    for (const c of candidates) {
+      const tpl = getItemTemplate(c.item.templateId);
+      const isExc = c.item.excellentAffixes.length > 0;
+      const box = document.createElement('div');
+      box.className = `mu-slot-box ${isExc ? 'excellent' : ''} ${c.item.uid === this.enhanceTargetUid ? 'selected' : ''}`;
+      box.innerHTML = `
+        <span class="mu-slot-enh">+${c.item.enhanceLevel}</span>
+        <span class="mu-slot-tag">${c.tag}</span>
+        <span class="mu-slot-name ${isExc ? 'exc' : ''}">${tpl.name}</span>
+      `;
+      box.addEventListener('click', () => {
+        this.enhanceTargetUid = c.item.uid;
+        this.render();
+      });
+      grid.append(box);
+    }
+    pickSec.append(grid);
+    body.append(pickSec);
+
+    // 3. Selected Item Enhancement Console (Public rates + Downgrade penalty notice!)
+    const targetInfo = this.findItemByUid(this.enhanceTargetUid);
+    if (!targetInfo) return;
+    const item = targetInfo.item;
+    const tpl = getItemTemplate(item.templateId);
+    const prev = previewEnhance(p, item);
+    const lifePrev = previewLifeOption(p, item);
+    const curGlow = getGlowTier(item.enhanceLevel);
+    const nextGlow = getGlowTier(prev.targetLevel);
+
+    const forgeSec = document.createElement('div');
+    forgeSec.className = 'mu-section';
+    const jewelReqText = Object.entries(prev.jewelsRequired)
+      .map(([k, v]) => {
+        const names: Record<string, string> = {
+          bless: '祝福寶石',
+          soul: '靈魂寶石',
+          chaos: '瑪雅寶石',
+        };
+        return `${names[k] ?? k} x${v}`;
+      })
+      .join(' + ');
+
+    forgeSec.innerHTML = `
+      <div class="mu-section-title">
+        <span>${tpl.name} +${item.enhanceLevel} → +${prev.targetLevel}</span>
+        <span style="color:#38bdf8">${prev.requiresGoblinForge ? '🔥 合成爐高階強化' : '💎 寶石直接強化'}</span>
+      </div>
+      <div class="mu-glow-bar">
+        <span class="mu-glow-dot" style="background:${curGlow.auraColor === 'transparent' ? '#475569' : curGlow.auraColor}"></span>
+        <span>發光階梯：<strong>${curGlow.label}</strong> → <strong style="color:#fde047">${nextGlow.label}</strong></span>
+      </div>
+      <div class="mu-derived-grid">
+        <div class="mu-derived-cell"><span>基礎成功率</span><strong>${Math.round(prev.baseRate * 100)}%</strong></div>
+        <div class="mu-derived-cell"><span>幸運加成</span><strong style="color:#38bdf8">+${Math.round(prev.luckBonus * 100)}%</strong></div>
+        <div class="mu-derived-cell"><span>公開最終機率</span><strong style="color:#4ade80">${Math.round(prev.finalRate * 100)}%</strong></div>
+        <div class="mu-derived-cell"><span>所需金幣</span><strong class="mu-zen-txt">${prev.zenCost.toLocaleString()} Zen</strong></div>
+      </div>
+      <div style="font-size:11.5px;color:#cbd5e1">材料需求：${jewelReqText || '已滿級'}</div>
+      <div style="font-size:11.5px;color:#fbbf24">失敗規則：${prev.failPenaltyText}</div>
+    `;
+
+    const actRow = document.createElement('div');
+    actRow.className = 'mu-card-actions';
+
+    const enhBtn = document.createElement('button');
+    enhBtn.className = 'mu-btn';
+    enhBtn.textContent = prev.canEnhance
+      ? `⚡ 執行強化 (+${item.enhanceLevel} → +${prev.targetLevel})`
+      : prev.reason ?? '無法強化';
+    enhBtn.disabled = !prev.canEnhance;
+    enhBtn.addEventListener('click', () => {
+      const res = executeEnhance(p, item);
+      this.world.recomputeStats();
+      this.world.markDirty();
+      this.cb.onToast(res.message, res.success ? 'gold' : 'danger');
+      this.render();
+    });
+
+    const lifeBtn = document.createElement('button');
+    lifeBtn.className = 'mu-btn secondary';
+    lifeBtn.textContent = lifePrev.canApply
+      ? `❤️ 生命寶石追加 (+${item.optionLevel}→+${lifePrev.nextOption} · ${Math.round(lifePrev.rate * 100)}%)`
+      : `追加 +${item.optionLevel} (${lifePrev.reason})`;
+    lifeBtn.disabled = !lifePrev.canApply;
+    lifeBtn.addEventListener('click', () => {
+      const res = applyJewelOfLife(p, item);
+      this.world.recomputeStats();
+      this.world.markDirty();
+      this.cb.onToast(res.message, res.success ? 'green' : 'danger');
+      this.render();
+    });
+
+    actRow.append(enhBtn, lifeBtn);
+    forgeSec.append(actRow);
+    body.append(forgeSec);
+  }
+
+  private renderTeleport(body: HTMLElement): void {
+    const p = this.world.player;
+    const hasWings = hasEquippedWings(p);
+    const sec = document.createElement('div');
+    sec.className = 'mu-section';
+    sec.innerHTML = `
+      <div class="mu-section-title"><span>六大奇蹟地圖傳送</span><span class="mu-zen-txt">${p.zen.toLocaleString()} Zen</span></div>
+      <div class="mu-list-sub">高等打低等怪將觸發經驗衰減，請隨等級推進前往高階地圖！</div>
+    `;
+
+    for (const mapId of MAP_ORDER) {
+      const m = MAPS[mapId];
+      const check = this.world.canEnterMap(mapId, true);
+      const isHere = p.mapId === mapId;
+      const row = document.createElement('div');
+      row.className = 'mu-list-row';
+      row.innerHTML = `
+        <div class="mu-list-info">
+          <strong>${m.name} ${isHere ? '(目前所在)' : ''}</strong>
+          <span class="mu-list-sub">${m.subtitle}</span>
+          <span class="mu-list-sub">
+            傳送門檻：Lv.${m.warpReqLevel} · 費用：${m.warpCost.toLocaleString()} Zen
+            ${m.requiresWings ? (hasWings ? ' · ✓ 已裝備翅膀' : ' · ✕ 需裝備翅膀') : ''}
+          </span>
+        </div>
+      `;
+
+      const btn = document.createElement('button');
+      btn.className = `mu-btn sm ${isHere ? 'secondary' : ''}`;
+      btn.textContent = isHere ? '所在中' : '傳送';
+      btn.disabled = isHere || !check.ok;
+      btn.addEventListener('click', () => {
+        const res = this.world.changeMap(mapId, { viaWarp: true });
+        if (res.ok) this.close();
+      });
+      row.append(btn);
+      sec.append(row);
+    }
+
+    body.append(sec);
+  }
+
+  private renderShop(body: HTMLElement): void {
+    const p = this.world.player;
+    const topSec = document.createElement('div');
+    topSec.className = 'mu-section';
+    topSec.innerHTML = `<div class="mu-section-title"><span>鐵匠修理與快速清理</span><span class="mu-zen-txt">${p.zen.toLocaleString()} Zen</span></div>`;
+
+    const actionRow = document.createElement('div');
+    actionRow.className = 'mu-card-actions';
+
+    const repairBtn = document.createElement('button');
+    repairBtn.className = 'mu-btn sm success';
+    repairBtn.textContent = '🔧 一鍵全修裝備 (200 Zen)';
+    repairBtn.addEventListener('click', () => {
+      if (p.zen < 200) {
+        this.cb.onToast('金幣不足！', 'danger');
+        return;
+      }
+      p.zen -= 200;
+      for (const s of Object.values(p.equipment)) {
+        if (s) s.durability = s.maxDurability;
+      }
+      this.world.markDirty();
+      this.cb.onToast('全身裝備耐久度已完全修復！', 'green');
+      this.render();
+    });
+
+    const sellTrashBtn = document.createElement('button');
+    sellTrashBtn.className = 'mu-btn sm secondary';
+    sellTrashBtn.textContent = '💰 一鍵賣出非卓越普通裝備';
+    sellTrashBtn.addEventListener('click', () => {
+      let earned = 0;
+      let count = 0;
+      for (let i = p.inventory.length - 1; i >= 0; i--) {
+        const it = p.inventory[i];
+        const tpl = getItemTemplate(it.templateId);
+        if (
+          (tpl.category === 'weapon' || tpl.category === 'armor') &&
+          it.excellentAffixes.length === 0 &&
+          it.enhanceLevel === 0 &&
+          !it.hasLuck
+        ) {
+          earned += Math.max(30, Math.round(tpl.buyPrice * 0.35));
+          count += 1;
+          p.inventory.splice(i, 1);
+        }
+      }
+      if (count > 0) {
+        p.zen += earned;
+        this.world.markDirty();
+        this.cb.onToast(`已售出 ${count} 件普通裝備，獲得 ${earned.toLocaleString()} Zen`, 'gold');
+        this.render();
+      } else {
+        this.cb.onToast('沒有可一鍵售出的普通白裝。', 'info');
+      }
+    });
+
+    actionRow.append(repairBtn, sellTrashBtn);
+    topSec.append(actionRow);
+    body.append(topSec);
+
+    // Shop Catalog
+    const shopSec = document.createElement('div');
+    shopSec.className = 'mu-section';
+    shopSec.innerHTML = `<div class="mu-section-title"><span>城鎮商店商品</span></div>`;
+    for (const tpl of getShopCatalog(p.classId)) {
+      const row = document.createElement('div');
+      row.className = 'mu-list-row';
+      row.innerHTML = `
+        <div class="mu-list-info">
+          <strong>${tpl.name}</strong>
+          <span class="mu-list-sub">${tpl.description}</span>
+          <span class="mu-zen-txt" style="font-size:11px">${tpl.buyPrice.toLocaleString()} Zen</span>
+        </div>
+      `;
+      const buyBtn = document.createElement('button');
+      buyBtn.className = 'mu-btn sm';
+      buyBtn.textContent = tpl.category === 'potion' ? '買 x10' : '購買';
+      const qty = tpl.category === 'potion' ? 10 : 1;
+      const total = tpl.buyPrice * qty;
+      buyBtn.disabled = p.zen < total;
+      buyBtn.addEventListener('click', () => {
+        if (p.zen < total) return;
+        const item = createItemInstance(tpl.id, {
+          quantity: qty,
+          hasLuck: tpl.category === 'wings' || tpl.category === 'weapon',
+          hasSkill: Boolean(tpl.weaponSkillId),
+        });
+        if (!addItemToInventory(p, item)) {
+          this.cb.onToast('背包已滿！', 'danger');
+          return;
+        }
+        p.zen -= total;
+        this.world.markDirty();
+        this.cb.onToast(`已購買 ${tpl.name}${qty > 1 ? ` x${qty}` : ''}`, 'gold');
+        this.render();
+      });
+      row.append(buyBtn);
+      shopSec.append(row);
+    }
+    body.append(shopSec);
+  }
+
+  private renderBigMinimap(body: HTMLElement): void {
+    const info = document.createElement('div');
+    info.className = 'mu-list-sub';
+    info.textContent = '點擊地圖任意位置即可自動尋路前往（綠點：自己｜紅點：怪物｜橘點：首領｜金方塊：NPC｜藍菱形：傳送門）';
+
+    const canvas = document.createElement('canvas');
+    canvas.className = 'mu-big-minimap';
+    canvas.width = 440;
+    canvas.height = 340;
+    renderMinimapCanvas(canvas, this.world, true);
+    canvas.addEventListener('click', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const nx = (e.clientX - rect.left) / rect.width;
+      const ny = (e.clientY - rect.top) / rect.height;
+      const wx = nx * this.world.map.width;
+      const wy = ny * this.world.map.height;
+      this.world.setMoveTarget(wx, wy);
+      this.cb.onToast(`開始自動尋路至 (${Math.round(wx)}, ${Math.round(wy)})`, 'info');
+      this.close();
+    });
+    this.bigMinimapCanvas = canvas;
+
+    // Quick Spot Navigation buttons
+    const spotSec = document.createElement('div');
+    spotSec.className = 'mu-section';
+    spotSec.innerHTML = `<div class="mu-section-title"><span>快速前往刷怪點 (Spot)</span></div>`;
+    const row = document.createElement('div');
+    row.className = 'mu-card-actions';
+    for (const sp of this.world.map.spots) {
+      const b = document.createElement('button');
+      b.className = `mu-btn sm ${sp.isBossSpot ? 'danger' : 'secondary'}`;
+      b.textContent = `${sp.isBossSpot ? '👑 ' : ''}${sp.name}`;
+      b.addEventListener('click', () => {
+        this.world.setMoveTarget(sp.x, sp.y);
+        this.cb.onToast(`前往刷怪點：${sp.name}`, 'gold');
+        this.close();
+      });
+      row.append(b);
+    }
+    spotSec.append(row);
+
+    body.append(info, canvas, spotSec);
+  }
+
+  private renderPriestess(body: HTMLElement): void {
+    const p = this.world.player;
+    const status = getClassChangeStatus(p);
+    const sec = document.createElement('div');
+    sec.className = 'mu-section';
+    sec.innerHTML = `
+      <div class="mu-section-title"><span>目前職業：${getClassDisplayName(p.classId, p.jobTier)} (Lv.${p.level})</span></div>
+      <div style="font-size:13px;line-height:1.5">${status.summary}</div>
+      <div class="mu-list-sub">
+        轉職規則：劍士/法師/弓箭手於 Lv.150 二轉、Lv.400 三轉大師；魔劍士/聖導師無二轉，Lv.400 直接三轉大師。
+      </div>
+    `;
+
+    const actions = document.createElement('div');
+    actions.className = 'mu-card-actions';
+    if (status.canAccept) {
+      const btn = document.createElement('button');
+      btn.className = 'mu-btn';
+      btn.textContent = `接取轉職任務（目標：${status.targetName}）`;
+      btn.addEventListener('click', () => {
+        const res = acceptClassChangeQuest(p);
+        this.world.markDirty();
+        this.cb.onToast(res.message, res.ok ? 'gold' : 'danger');
+        this.render();
+      });
+      actions.append(btn);
+    }
+    if (status.canComplete) {
+      const btn = document.createElement('button');
+      btn.className = 'mu-btn success';
+      btn.textContent = `✨ 交付信物完成轉職（晉升 ${status.targetName}）`;
+      btn.addEventListener('click', () => {
+        const res = completeClassChangeQuest(p);
+        this.world.recomputeStats();
+        this.world.markDirty();
+        this.cb.onToast(res.message, res.ok ? 'gold' : 'danger');
+        this.render();
+      });
+      actions.append(btn);
+    }
+    sec.append(actions);
+    body.append(sec);
+  }
+
+  private renderAutoConfig(body: HTMLElement): void {
+    const auto = this.world.player.autoSettings;
+    const sec = document.createElement('div');
+    sec.className = 'mu-section';
+    sec.innerHTML = `
+      <div class="mu-section-title"><span>自動喝藥與掛機設定</span></div>
+      <label style="font-size:12.5px;display:flex;justify-content:space-between;align-items:center">
+        <span>啟用自動喝藥</span>
+        <input id="cfg-autopot" type="checkbox" ${auto.autoPotion ? 'checked' : ''} />
+      </label>
+      <label style="font-size:12px">
+        紅水自動觸發門檻：<strong id="cfg-hp-val">${Math.round(auto.hpThreshold * 100)}%</strong>
+        <input id="cfg-hp-range" type="range" min="15" max="90" step="5" value="${Math.round(auto.hpThreshold * 100)}" style="width:100%" />
+      </label>
+      <label style="font-size:12px">
+        藍水自動觸發門檻：<strong id="cfg-mp-val">${Math.round(auto.mpThreshold * 100)}%</strong>
+        <input id="cfg-mp-range" type="range" min="15" max="90" step="5" value="${Math.round(auto.mpThreshold * 100)}" style="width:100%" />
+      </label>
+      <label style="font-size:12.5px;display:flex;justify-content:space-between;align-items:center">
+        <span>自動拾取附近戰利品與金幣</span>
+        <input id="cfg-autoloot" type="checkbox" ${auto.autoLoot ? 'checked' : ''} />
+      </label>
+      <label style="font-size:12.5px;display:flex;justify-content:space-between;align-items:center">
+        <span>掛機自動施放輔助 Buff / 治療</span>
+        <input id="cfg-autobuff" type="checkbox" ${auto.autoBuff ? 'checked' : ''} />
+      </label>
+    `;
+
+    body.append(sec);
+
+    const hpRange = sec.querySelector('#cfg-hp-range') as HTMLInputElement;
+    const mpRange = sec.querySelector('#cfg-mp-range') as HTMLInputElement;
+    const hpVal = sec.querySelector('#cfg-hp-val') as HTMLElement;
+    const mpVal = sec.querySelector('#cfg-mp-val') as HTMLElement;
+    const autoPot = sec.querySelector('#cfg-autopot') as HTMLInputElement;
+    const autoLoot = sec.querySelector('#cfg-autoloot') as HTMLInputElement;
+    const autoBuff = sec.querySelector('#cfg-autobuff') as HTMLInputElement;
+
+    hpRange.addEventListener('input', () => {
+      auto.hpThreshold = Number(hpRange.value) / 100;
+      hpVal.textContent = `${hpRange.value}%`;
+      this.world.markDirty();
+    });
+    mpRange.addEventListener('input', () => {
+      auto.mpThreshold = Number(mpRange.value) / 100;
+      mpVal.textContent = `${mpRange.value}%`;
+      this.world.markDirty();
+    });
+    autoPot.addEventListener('change', () => {
+      auto.autoPotion = autoPot.checked;
+      this.world.markDirty();
+    });
+    autoLoot.addEventListener('change', () => {
+      auto.autoLoot = autoLoot.checked;
+      this.world.markDirty();
+    });
+    autoBuff.addEventListener('change', () => {
+      auto.autoBuff = autoBuff.checked;
+      this.world.markDirty();
+    });
+  }
+
+  private findItemByUid(uid: string | null): { item: ItemInstance; equippedSlot: EquipSlot | null } | null {
+    if (!uid) return null;
+    for (const s of SLOT_LABELS) {
+      const it = this.world.player.equipment[s.slot];
+      if (it && it.uid === uid) return { item: it, equippedSlot: s.slot };
+    }
+    const bag = this.world.player.inventory.find((i) => i.uid === uid);
+    if (bag) return { item: bag, equippedSlot: null };
+    return null;
+  }
+}

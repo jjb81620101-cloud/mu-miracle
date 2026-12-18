@@ -1,0 +1,19 @@
+{
+  "name": "mu-miracle",
+  "private": true,
+  "version": "1.0.0",
+  "description": "MU奇蹟 (MU Miracle) - Phase 1 Foundation & Core Systems",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "preview": "vite preview --host 127.0.0.1 --port 4173"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.9"
+  }
+}

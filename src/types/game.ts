@@ -1,0 +1,411 @@
+// ============================================================================
+// MU奇蹟 (MU Miracle) — Core Type Definitions (Phase 1 + Phase 2-4 Hooks)
+// ============================================================================
+
+export type ClassId = 'dk' | 'dw' | 'fe' | 'mg' | 'dl';
+
+/** 0 = base class, 1 = 2nd job (Lv.150, DK/DW/FE only), 2 = 3rd Master (Lv.400) */
+export type JobTier = 0 | 1 | 2;
+
+export type StatKey = 'str' | 'agi' | 'vit' | 'ene' | 'cmd';
+
+export interface BaseStats {
+  str: number;
+  agi: number;
+  vit: number;
+  ene: number;
+  cmd: number;
+}
+
+export interface DerivedStats {
+  maxHp: number;
+  maxMp: number;
+  physAtkMin: number;
+  physAtkMax: number;
+  magicAtkMin: number;
+  magicAtkMax: number;
+  defense: number;
+  defenseRate: number;
+  attackSpeed: number; // attacks per second multiplier
+  moveSpeed: number; // px/s
+  critRate: number; // 0..1
+  excRate: number; // 0..1
+  damageReduction: number; // 0..0.75
+  damageReflect: number; // 0..0.5
+  hpOnKillRatio: number; // fraction of maxHp
+  mpOnKillRatio: number; // fraction of maxMp
+  zenBonusRatio: number; // extra gold ratio
+  wingDmgBonus: number; // from wings
+  wingDmgAbsorb: number; // from wings
+  setBonusDesc: string[];
+}
+
+export type EquipSlot =
+  | 'mainHand'
+  | 'offHand'
+  | 'helm'
+  | 'armor'
+  | 'pants'
+  | 'gloves'
+  | 'boots'
+  | 'wings'
+  | 'pet'
+  | 'necklace'
+  | 'ring1'
+  | 'ring2';
+
+export type ItemCategory = 'weapon' | 'armor' | 'wings' | 'pet' | 'accessory' | 'jewel' | 'potion' | 'quest';
+
+export type JewelType = 'bless' | 'soul' | 'life' | 'chaos' | 'creation';
+
+export type PotionType = 'hp_small' | 'hp_medium' | 'hp_large' | 'mp_small' | 'mp_medium' | 'mp_large';
+
+export type ExcellentPool = 'weapon' | 'armor';
+
+export type WeaponExcId =
+  | 'exc_rate_10'
+  | 'atk_lvl_20'
+  | 'atk_pct_2'
+  | 'atk_spd_7'
+  | 'kill_hp'
+  | 'kill_mp';
+
+export type ArmorExcId =
+  | 'hp_pct_4'
+  | 'mp_pct_4'
+  | 'dmg_dec_4'
+  | 'reflect_5'
+  | 'def_rate_10'
+  | 'zen_40';
+
+export type ExcellentAffixId = WeaponExcId | ArmorExcId;
+
+export interface ExcellentAffixDef {
+  id: ExcellentAffixId;
+  pool: ExcellentPool;
+  label: string;
+  shortLabel: string;
+}
+
+export interface ItemRequirements {
+  level: number;
+  str?: number;
+  agi?: number;
+  ene?: number;
+  cmd?: number;
+  classes?: ClassId[];
+}
+
+export interface ItemTemplate {
+  id: string;
+  name: string;
+  category: ItemCategory;
+  slot?: EquipSlot;
+  tier: number; // 1..8 for armor sets / weapons
+  setId?: string;
+  setName?: string;
+  classes?: ClassId[];
+  baseAtkMin?: number;
+  baseAtkMax?: number;
+  baseMagicPct?: number;
+  baseDef?: number;
+  baseSpeed?: number;
+  wingDmgPct?: number;
+  wingAbsorbPct?: number;
+  weaponSkillId?: string; // innate weapon skill when hasSkill === true
+  jewelType?: JewelType;
+  potionType?: PotionType;
+  restoreAmount?: number;
+  questTokenFor?: 'job2' | 'job3';
+  req: ItemRequirements;
+  buyPrice: number;
+  maxDurability: number;
+  color: string;
+  accentColor: string;
+  iconType: string;
+  description: string;
+}
+
+export interface ItemInstance {
+  uid: string;
+  templateId: string;
+  quantity: number; // stackable for jewels/potions/quest tokens
+  enhanceLevel: number; // 0..15
+  optionLevel: number; // 0, 4, 8, 12, 16 (Life jewel +追加)
+  hasLuck: boolean; // +5% crit, +25% enhance rate
+  hasSkill: boolean; // unlocks weapon innate skill
+  excellentAffixes: ExcellentAffixId[]; // 0..3 affixes
+  durability: number;
+  maxDurability: number;
+}
+
+export type SkillVisualType =
+  | 'slash'
+  | 'twisting_slash'
+  | 'cyclone'
+  | 'death_stab'
+  | 'evil_spirits'
+  | 'ice_storm'
+  | 'hellfire'
+  | 'triple_shot'
+  | 'penetration'
+  | 'power_slash'
+  | 'flame_strike'
+  | 'fire_burst'
+  | 'earthshake'
+  | 'buff_heal'
+  | 'buff_atk'
+  | 'buff_def'
+  | 'buff_life'
+  | 'buff_barrier'
+  | 'buff_crit';
+
+export interface SkillDef {
+  id: string;
+  name: string;
+  classes: ClassId[];
+  isWeaponSkill?: boolean;
+  isBuff?: boolean;
+  isHeal?: boolean;
+  buffType?: 'atk' | 'def' | 'life' | 'barrier' | 'crit';
+  buffDuration?: number;
+  mpCost: number;
+  cooldown: number; // seconds (AG folded into cooldown)
+  range: number; // px
+  aoeRadius: number; // px, 0 = single / cone
+  dmgMultiplier: number; // 1.0 = 100%
+  useMagic: boolean;
+  reqLevel: number;
+  reqStr?: number;
+  reqAgi?: number;
+  reqEne?: number;
+  reqCmd?: number;
+  visual: SkillVisualType;
+  color: string;
+  description: string;
+}
+
+export type MapId =
+  | 'lorencia'
+  | 'devias'
+  | 'dungeon'
+  | 'atlans'
+  | 'losttower'
+  | 'icarus';
+
+export type BiomeType =
+  | 'grass_fortress'
+  | 'snow_village'
+  | 'dungeon_crypt'
+  | 'atlans_sea'
+  | 'lost_tower'
+  | 'icarus_sky';
+
+export interface PortalDef {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+  targetMap: MapId;
+  targetX: number;
+  targetY: number;
+  label: string;
+}
+
+export interface NpcDef {
+  id: string;
+  name: string;
+  title: string;
+  role: 'shop' | 'priestess' | 'blacksmith' | 'goblin_preview';
+  x: number;
+  y: number;
+  color: string;
+}
+
+export interface MonsterSpotDef {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  radius: number;
+  monsterIds: string[];
+  count: number;
+  isBossSpot?: boolean;
+}
+
+export interface ObstacleDef {
+  x: number;
+  y: number;
+  radius: number;
+  kind: 'tree' | 'rock' | 'pillar' | 'house' | 'coral' | 'crystal' | 'statue' | 'brazier' | 'pine';
+  scale: number;
+  variant: number;
+}
+
+export interface MapDef {
+  id: MapId;
+  name: string;
+  subtitle: string;
+  biome: BiomeType;
+  width: number;
+  height: number;
+  walkReqLevel: number;
+  warpReqLevel: number;
+  warpCost: number;
+  requiresWings?: boolean;
+  spawnX: number;
+  spawnY: number;
+  safeZone: { x: number; y: number; radius: number };
+  portals: PortalDef[];
+  npcs: NpcDef[];
+  spots: MonsterSpotDef[];
+  obstacles: ObstacleDef[];
+  palette: {
+    groundBase: string;
+    groundAlt: string;
+    groundAccent: string;
+    pathColor: string;
+    fogColor: string;
+    ambientTint: string;
+  };
+}
+
+export interface MonsterTemplate {
+  id: string;
+  name: string;
+  mapId: MapId;
+  level: number;
+  maxHp: number;
+  atkMin: number;
+  atkMax: number;
+  defense: number;
+  exp: number;
+  zenMin: number;
+  zenMax: number;
+  moveSpeed: number;
+  aggroRange: number;
+  attackRange: number;
+  attackCooldown: number;
+  aggressive: boolean;
+  isBoss?: boolean;
+  radius: number;
+  bodyStyle:
+    | 'spider'
+    | 'dragon_bud'
+    | 'skeleton'
+    | 'bull'
+    | 'yeti'
+    | 'ice_queen'
+    | 'gorgon'
+    | 'bahamut'
+    | 'valkyrie'
+    | 'hydra'
+    | 'death_knight'
+    | 'balrog'
+    | 'phoenix'
+    | 'drakan';
+  colorPrimary: string;
+  colorSecondary: string;
+  glowColor?: string;
+}
+
+export interface ActiveBuff {
+  type: 'atk' | 'def' | 'life' | 'barrier' | 'crit';
+  value: number;
+  remaining: number;
+  duration: number;
+  sourceName: string;
+}
+
+export interface ClassChangeState {
+  questStage: 'none' | 'job2_active' | 'job2_done' | 'job3_active' | 'job3_done';
+  tokenCount: number;
+  requiredTokens: number;
+}
+
+export interface AutoSettings {
+  autoHunt: boolean;
+  autoPotion: boolean;
+  hpThreshold: number; // 0.1..0.9
+  mpThreshold: number; // 0.1..0.9
+  autoLoot: boolean;
+  autoBuff: boolean;
+}
+
+export interface PlayerSaveData {
+  name: string;
+  classId: ClassId;
+  jobTier: JobTier;
+  level: number; // 1..400
+  masterLevel: number; // Reserved for Master Level post-400
+  masterPoints: number;
+  exp: number;
+  zen: number;
+  stats: BaseStats;
+  freeStatPoints: number;
+  hp: number;
+  mp: number;
+  mapId: MapId;
+  x: number;
+  y: number;
+  equipment: Partial<Record<EquipSlot, ItemInstance>>;
+  inventory: ItemInstance[]; // Main bag (page 0) + expanded storage tabs (pages 1..2)
+  storagePagesUnlocked: number; // 1..3 (simplified warehouse = expanded inventory)
+  skillBar: string[]; // up to 5 skill IDs
+  classChange: ClassChangeState;
+  autoSettings: AutoSettings;
+  killsTotal: number;
+  playTimeSeconds: number;
+}
+
+export interface SaveEnvelope {
+  version: number;
+  savedAt: number;
+  player: PlayerSaveData;
+  /** Reserved extension buckets for Phases 2, 3, and 4 */
+  extensions: {
+    phase2?: Phase2ExtensionState;
+    phase3?: Phase3ExtensionState;
+    phase4?: Phase4ExtensionState;
+  };
+}
+
+// ============================================================================
+// Reserved Extension Interfaces for Phases 2–4 (Clean Plug-in Contracts)
+// ============================================================================
+
+export interface Phase2ExtensionState {
+  chaosMachineUnlocked: boolean;
+  learnedSkillBooks: string[];
+  ownedPets: string[];
+  wingCraftHistory: number;
+}
+
+export interface Phase3ExtensionState {
+  dailyQuestsDate?: string;
+  dailyQuestProgress: Record<string, number>;
+  goldenInvasionNextAt?: number;
+  worldBossNextAt?: number;
+  bloodCastleTierCleared: number;
+  devilSquareBestScore: number;
+}
+
+export interface Phase4ExtensionState {
+  aiPartyMembers: Array<{ id: string; name: string; classId: ClassId; level: number }>;
+  guildName?: string;
+  guildContribution: number;
+  chaosCastleWins: number;
+  illusionTempleWins: number;
+}
+
+export interface GlowTierSpec {
+  tier: number;
+  label: string;
+  minLevel: number;
+  maxLevel: number;
+  tintColor: string;
+  auraColor: string;
+  intensity: number; // 0..1
+  particleCount: number;
+  ringCount: number;
+}
