@@ -19,14 +19,12 @@ declare global {
 
 function bootstrap(): void {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
+  const overlayCanvas = document.getElementById('overlay-canvas') as HTMLCanvasElement | null;
   const uiRoot = document.getElementById('ui-root');
-  if (!canvas || !uiRoot) {
-    throw new Error('Missing #game-canvas or #ui-root');
+  if (!canvas || !overlayCanvas || !uiRoot) {
+    throw new Error('Missing #game-canvas, #overlay-canvas or #ui-root');
   }
-  const ctx = canvas.getContext('2d', { alpha: false });
-  if (!ctx) {
-    throw new Error('Could not acquire 2D canvas context');
-  }
+  const overlayCtx = overlayCanvas.getContext('2d');
 
   const saveManager = new ThrottledSaveManager(window.localStorage);
   const loaded = saveManager.load();
@@ -47,19 +45,21 @@ function bootstrap(): void {
     );
   });
 
+  const renderer = new WorldRenderer(canvas);
+
   function resizeCanvas(): void {
     viewW = window.innerWidth;
     viewH = window.innerHeight;
     currentDpr = quality.getEffectiveDpr(window.devicePixelRatio || 1);
-    canvas!.width = Math.max(1, Math.round(viewW * currentDpr));
-    canvas!.height = Math.max(1, Math.round(viewH * currentDpr));
-    canvas!.style.width = `${viewW}px`;
-    canvas!.style.height = `${viewH}px`;
+    renderer.resize(viewW, viewH, currentDpr);
+
+    overlayCanvas!.width = Math.max(1, Math.round(viewW * currentDpr));
+    overlayCanvas!.height = Math.max(1, Math.round(viewH * currentDpr));
+    overlayCanvas!.style.width = `${viewW}px`;
+    overlayCanvas!.style.height = `${viewH}px`;
   }
 
   let hud: GameHud;
-  const renderer = new WorldRenderer();
-
   let world = buildWorld(initialPlayer);
 
   function buildWorld(playerData: typeof initialPlayer): GameWorld {
@@ -111,7 +111,6 @@ function bootstrap(): void {
   resizeCanvas();
   window.addEventListener('resize', resizeCanvas);
 
-  // Flush save cleanly on tab hide or unload
   window.addEventListener('beforeunload', () => saveManager.flushNow(world.player));
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
@@ -119,7 +118,7 @@ function bootstrap(): void {
     }
   });
 
-  // Pointer / Touch input on Canvas (tap to move/attack/interact, drag to steer continuously)
+  // Pointer / Touch input on WebGL Canvas (tap raycast onto 3D ground, drag for isometric steering)
   let pointerDown = false;
   let pointerMoved = false;
   let pointerStartX = 0;
@@ -141,8 +140,13 @@ function bootstrap(): void {
     if (dx * dx + dy * dy > 16 * 16) {
       pointerMoved = true;
       const len = Math.hypot(dx, dy);
-      world.joystickVec.x = dx / len;
-      world.joystickVec.y = dy / len;
+      // Rotate screen drag vector by 45° to align naturally with isometric camera orientation
+      const sx = dx / len;
+      const sy = dy / len;
+      const cos = 0.78;
+      const sin = 0.62;
+      world.joystickVec.x = sx * cos - sy * sin;
+      world.joystickVec.y = sx * sin + sy * cos;
     }
   });
 
@@ -152,24 +156,34 @@ function bootstrap(): void {
     world.joystickVec.x = 0;
     world.joystickVec.y = 0;
     if (!pointerMoved) {
-      const pos = renderer.screenToWorld(e.clientX, e.clientY, viewW, viewH, world);
-      world.handleWorldTap(pos.x, pos.y);
+      const pos = renderer.screenToWorld(e.clientX, e.clientY, viewW, viewH);
+      if (pos) world.handleWorldTap(pos.x, pos.y);
     }
   };
   canvas.addEventListener('pointerup', endPointer);
   canvas.addEventListener('pointercancel', endPointer);
 
-  // Keyboard support (WASD / Arrows, 1-5 skills, Q/E potions, M minimap, Space auto-hunt)
+  // Keyboard support (WASD / Arrows rotated to match 45° isometric view, 1-5 skills, Q/E potions, M minimap)
   const keys = new Set<string>();
   const syncKeys = () => {
-    let kx = 0;
-    let ky = 0;
-    if (keys.has('KeyA') || keys.has('ArrowLeft')) kx -= 1;
-    if (keys.has('KeyD') || keys.has('ArrowRight')) kx += 1;
-    if (keys.has('KeyW') || keys.has('ArrowUp')) ky -= 1;
-    if (keys.has('KeyS') || keys.has('ArrowDown')) ky += 1;
-    world.joystickVec.x = kx;
-    world.joystickVec.y = ky;
+    let sx = 0;
+    let sy = 0;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) sx -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) sx += 1;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) sy -= 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) sy += 1;
+    if (sx !== 0 || sy !== 0) {
+      const len = Math.hypot(sx, sy);
+      const nx = sx / len;
+      const ny = sy / len;
+      const cos = 0.78;
+      const sin = 0.62;
+      world.joystickVec.x = nx * cos - ny * sin;
+      world.joystickVec.y = nx * sin + ny * cos;
+    } else {
+      world.joystickVec.x = 0;
+      world.joystickVec.y = 0;
+    }
   };
 
   window.addEventListener('keydown', (e) => {
@@ -212,8 +226,10 @@ function bootstrap(): void {
     quality.recordFrame(realDt);
     world.update(realDt);
 
-    ctx!.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
-    renderer.render(ctx!, viewW, viewH, world);
+    if (overlayCtx) {
+      overlayCtx.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
+    }
+    renderer.render(overlayCtx, viewW, viewH, world);
     hud.update(Math.min(0.05, Math.max(0.001, realDt)));
 
     requestAnimationFrame(frame);

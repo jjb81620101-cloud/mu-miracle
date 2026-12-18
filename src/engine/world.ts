@@ -53,6 +53,10 @@ export interface MonsterEntity {
   aiTimer: number;
   attackCooldown: number;
   hitFlash: number;
+  deathAnim: number; // 0 = alive, 0..1 = collapsing/dissolving
+  beamTimer: number; // >0 = Hydra / Boss firing 3D laser beam!
+  beamTargetX: number;
+  beamTargetY: number;
   patrolX: number;
   patrolY: number;
   patrolWait: number;
@@ -211,6 +215,10 @@ export class GameWorld {
           aiTimer: Math.random() * 0.12,
           attackCooldown: 0.4 + Math.random() * 0.6,
           hitFlash: 0,
+          deathAnim: 0,
+          beamTimer: 0,
+          beamTargetX: hx,
+          beamTargetY: hy,
           patrolX: hx,
           patrolY: hy,
           patrolWait: 1 + Math.random() * 2,
@@ -865,6 +873,8 @@ export class GameWorld {
     monster.alive = false;
     monster.hp = 0;
     monster.aggroed = false;
+    monster.deathAnim = 0.01;
+    monster.beamTimer = 0;
     monster.respawnTimer = monster.template.isBoss ? 18 : 6.5;
     if (this.targetMonsterId === monster.id) {
       this.targetMonsterId = null;
@@ -1261,6 +1271,9 @@ export class GameWorld {
       const m = this.monsters[i];
 
       if (!m.alive) {
+        if (m.deathAnim > 0 && m.deathAnim < 1) {
+          m.deathAnim = Math.min(1, m.deathAnim + dt * 1.45);
+        }
         m.respawnTimer -= dt;
         if (m.respawnTimer <= 0) {
           m.alive = true;
@@ -1271,11 +1284,14 @@ export class GameWorld {
           m.vx = 0;
           m.vy = 0;
           m.hitFlash = 0;
+          m.deathAnim = 0;
+          m.beamTimer = 0;
         }
         continue;
       }
 
       if (m.hitFlash > 0) m.hitFlash = Math.max(0, m.hitFlash - dt);
+      if (m.beamTimer > 0) m.beamTimer = Math.max(0, m.beamTimer - dt);
       if (m.attackCooldown > 0) m.attackCooldown = Math.max(0, m.attackCooldown - dt);
 
       const dxP = this.player.x - m.x;
@@ -1403,6 +1419,12 @@ export class GameWorld {
 
   private executeMonsterAttack(m: MonsterEntity): void {
     const res = computeMonsterAttackDamage(m.template, this.derived);
+    if (m.template.bodyStyle === 'hydra' || m.template.bodyStyle === 'ice_queen' || m.template.bodyStyle === 'phoenix') {
+      // Dramatic 3D laser / hydro-beam attack (Mu_sea.wmv Sea Demon Hydra tribute!)
+      m.beamTimer = 0.52;
+      m.beamTargetX = this.player.x;
+      m.beamTargetY = this.player.y;
+    }
     if (m.template.attackRange > 80) {
       const a = Math.atan2(this.player.y - m.y, this.player.x - m.x);
       this.projectiles.spawn({
