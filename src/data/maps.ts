@@ -449,6 +449,69 @@ export const MAPS: Record<MapId, MapDef> = {
       ambientTint: 'rgba(168, 85, 247, 0.14)',
     },
   },
+
+  // === Phase 4 Dedicated 3D Competitive Arenas (Strictly Distinct!) ===
+  chaos_castle: {
+    id: 'chaos_castle',
+    name: '混沌城堡',
+    subtitle: 'Chaos Castle · 空中高台多方混戰與地板崩落縮圈（本機模擬）',
+    biome: 'chaos_castle',
+    width: 1400,
+    height: 1400,
+    walkReqLevel: 1,
+    warpReqLevel: 1,
+    warpCost: 0,
+    spawnX: 700,
+    spawnY: 840,
+    safeZone: { x: 0, y: 0, radius: 0 },
+    portals: [],
+    npcs: [],
+    spots: [],
+    obstacles: [], // Clean open elevated platform so collapsing floor rings are crystal clear!
+    palette: {
+      groundBase: '#27171c',
+      groundAlt: '#140a0e',
+      groundAccent: '#991b1b',
+      pathColor: '#4b232a',
+      fogColor: 'rgba(42, 8, 16, 0.42)',
+      ambientTint: 'rgba(249, 115, 22, 0.16)',
+    },
+  },
+
+  illusion_temple: {
+    id: 'illusion_temple',
+    name: '幻影寺院',
+    subtitle: 'Illusion Temple · 3v3 雙陣營本機模擬奪旗運送聖物',
+    biome: 'illusion_temple',
+    width: 1600,
+    height: 1100,
+    walkReqLevel: 1,
+    warpReqLevel: 1,
+    warpCost: 0,
+    spawnX: 320,
+    spawnY: 550,
+    safeZone: { x: 0, y: 0, radius: 0 },
+    portals: [],
+    npcs: [],
+    spots: [],
+    obstacles: [
+      // Symmetric temple columns leaving clean capture lanes (north, center, south)
+      { x: 560, y: 310, radius: 24, kind: 'pillar', scale: 1.2, variant: 0 },
+      { x: 560, y: 790, radius: 24, kind: 'pillar', scale: 1.2, variant: 1 },
+      { x: 1040, y: 310, radius: 24, kind: 'pillar', scale: 1.2, variant: 2 },
+      { x: 1040, y: 790, radius: 24, kind: 'pillar', scale: 1.2, variant: 3 },
+      { x: 800, y: 240, radius: 22, kind: 'crystal', scale: 1.15, variant: 0 },
+      { x: 800, y: 860, radius: 22, kind: 'crystal', scale: 1.15, variant: 1 },
+    ],
+    palette: {
+      groundBase: '#112238',
+      groundAlt: '#091424',
+      groundAccent: '#1d4ed8',
+      pathColor: '#1e3a5f',
+      fogColor: 'rgba(12, 24, 52, 0.34)',
+      ambientTint: 'rgba(56, 189, 248, 0.16)',
+    },
+  },
 };
 
 export const MAP_ORDER: MapId[] = [

@@ -181,15 +181,25 @@ body,
 }
 
 .mu-marquee {
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
   align-self: flex-start;
-  max-width: calc(100vw - 122px);
-  background: rgba(8, 11, 20, 0.72);
-  border: 1px solid rgba(148, 163, 184, 0.18);
+  max-width: calc(100vw - 118px);
+  background: rgba(8, 11, 20, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.28);
   border-radius: 6px;
   padding: 2px 8px;
   font-size: 10.5px;
-  color: #cbd5e1;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mu-hero-party-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #7dd3fc;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -269,7 +279,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 3px;
+  gap: 2px;
   padding: 0 1px;
 }
 
@@ -280,14 +290,14 @@ body,
   border: 1px solid rgba(212, 175, 55, 0.42);
   border-radius: 7px;
   color: #e2e8f0;
-  font-size: 9.5px;
+  font-size: 8.8px;
   font-weight: 700;
-  padding: 5px 1px;
+  padding: 5px 0;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: 0.5px;
   position: relative;
   white-space: nowrap;
 }
@@ -302,6 +312,12 @@ body,
   background: linear-gradient(180deg, #7c2d12, #431407);
   border-color: rgba(251, 191, 36, 0.85);
   color: #fef08a;
+}
+
+.mu-nav-btn.social {
+  background: linear-gradient(180deg, #0c4a6e, #082f49);
+  border-color: rgba(56, 189, 248, 0.8);
+  color: #bae6fd;
 }
 
 .mu-nav-btn:active {
@@ -1379,4 +1395,119 @@ body,
   background: rgba(127, 29, 29, 0.85);
   border-color: #f87171;
   color: #fecaca;
+}
+
+/* ==================== PHASE 4: SOCIAL, GUILD, ARENAS & PK SHOWCASE ==================== */
+.mu-events-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.mu-social-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.mu-sim-disclaimer {
+  background: linear-gradient(90deg, rgba(12, 74, 110, 0.72), rgba(15, 23, 42, 0.92));
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 11px;
+  color: #e0f2fe;
+  line-height: 1.45;
+}
+
+.mu-synergy-box {
+  background: rgba(10, 16, 28, 0.88);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.mu-guild-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mu-input {
+  width: 100%;
+  background: rgba(8, 12, 22, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.42);
+  border-radius: 7px;
+  padding: 7px 9px;
+  color: #f8fafc;
+  font-size: 12px;
+  outline: none;
+  user-select: text;
+}
+
+.mu-input:focus {
+  border-color: #facc15;
+}
+
+.mu-arena-banner {
+  border-radius: 9px;
+  padding: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.mu-arena-banner.chaos {
+  background: linear-gradient(135deg, rgba(124, 45, 18, 0.58), rgba(28, 10, 14, 0.92));
+  border: 1px solid rgba(249, 115, 22, 0.72);
+}
+
+.mu-arena-banner.temple {
+  background: linear-gradient(135deg, rgba(12, 74, 110, 0.58), rgba(15, 23, 42, 0.92));
+  border: 1px solid rgba(56, 189, 248, 0.72);
+}
+
+.mu-pk-preview {
+  background: rgba(10, 14, 24, 0.9);
+  border: 1px solid rgba(248, 113, 113, 0.38);
+  border-radius: 8px;
+  padding: 9px 10px;
+}
+
+.mu-pk-table {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mu-chat-feed {
+  background: rgba(6, 10, 18, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 8px;
+  padding: 8px;
+  max-height: 150px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mu-chat-line {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #e2e8f0;
+  word-break: break-word;
+}
+
+.mu-chat-send {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.mu-chat-send .mu-input {
+  flex: 1;
 }

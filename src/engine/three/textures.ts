@@ -221,6 +221,50 @@ export function getBiomeGroundTextures(biome: BiomeType): GroundTextureSet {
       ctx.lineTo(x + (hash(i, 5, seed) - 0.5) * 110, y + (hash(i, 6, seed) - 0.5) * 110);
       ctx.stroke();
     }
+  } else if (biome === 'chaos_castle') {
+    // Scorched dark basalt & fiery magma abyss texture for Chaos Castle
+    ctx.fillStyle = '#190c10';
+    ctx.fillRect(0, 0, size, size);
+    const tile = 64;
+    for (let y = 0; y < size; y += tile) {
+      for (let x = 0; x < size; x += tile) {
+        const h = hash(x, y, seed);
+        ctx.fillStyle = `rgb(${44 + Math.round(h * 26)}, ${22 + Math.round(h * 14)}, ${26 + Math.round(h * 14)})`;
+        ctx.fillRect(x + 2, y + 2, tile - 4, tile - 4);
+        ctx.strokeStyle = '#0d0407';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x + 1, y + 1, tile - 2, tile - 2);
+        bctx.fillStyle = `rgb(${120 + Math.round(h * 80)},${120 + Math.round(h * 80)},${120 + Math.round(h * 80)})`;
+        bctx.fillRect(x + 3, y + 3, tile - 6, tile - 6);
+      }
+    }
+    ctx.strokeStyle = 'rgba(249, 115, 22, 0.32)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 28; i++) {
+      const x = hash(i, 11, seed) * size;
+      const y = hash(i, 12, seed) * size;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (hash(i, 13, seed) - 0.5) * 100, y + (hash(i, 14, seed) - 0.5) * 100);
+      ctx.stroke();
+    }
+  } else if (biome === 'illusion_temple') {
+    // Luminous mystic azure-slate sanctuary tiles for Illusion Temple 3v3
+    ctx.fillStyle = '#0c1b2e';
+    ctx.fillRect(0, 0, size, size);
+    const tile = 64;
+    for (let y = 0; y < size; y += tile) {
+      for (let x = 0; x < size; x += tile) {
+        const h = hash(x, y, seed);
+        ctx.fillStyle = `rgb(${18 + Math.round(h * 18)}, ${38 + Math.round(h * 24)}, ${62 + Math.round(h * 30)})`;
+        ctx.fillRect(x + 2, y + 2, tile - 4, tile - 4);
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 1, y + 1, tile - 2, tile - 2);
+        bctx.fillStyle = `rgb(${130 + Math.round(h * 65)},${130 + Math.round(h * 65)},${130 + Math.round(h * 65)})`;
+        bctx.fillRect(x + 3, y + 3, tile - 6, tile - 6);
+      }
+    }
   } else {
     ctx.fillStyle = '#132a4f';
     ctx.fillRect(0, 0, size, size);

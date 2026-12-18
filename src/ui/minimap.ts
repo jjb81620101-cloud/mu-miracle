@@ -1,4 +1,9 @@
 import type { GameWorld } from '../engine/world';
+import {
+  CHAOS_CASTLE_CENTER_X,
+  CHAOS_CASTLE_CENTER_Y,
+} from '../systems/chaosCastle';
+import { BLUE_ALTAR_POS, RED_ALTAR_POS } from '../systems/illusionTemple';
 
 /**
  * Renders both the compact corner minimap and the expanded interactive minimap
@@ -144,6 +149,58 @@ export function renderMinimapCanvas(
     ctx.fillStyle = m.template.isBoss ? '#f97316' : '#ef4444';
     ctx.beginPath();
     ctx.arc(mx, my, m.template.isBoss ? (detailed ? 4 : 2.5) : (detailed ? 2.2 : 1.4), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Phase 4: Chaos Castle shrinking safe circle & AI rivals
+  if (world.chaosCastle) {
+    const cc = world.chaosCastle;
+    ctx.strokeStyle = cc.warningRingIndex !== null ? '#ef4444' : '#f97316';
+    ctx.fillStyle = 'rgba(249, 115, 22, 0.14)';
+    ctx.lineWidth = detailed ? 2 : 1.3;
+    ctx.beginPath();
+    ctx.arc(CHAOS_CASTLE_CENTER_X * sx, CHAOS_CASTLE_CENTER_Y * sy, cc.safeRadius * sx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    for (const ai of cc.aiFighters) {
+      if (!ai.alive) continue;
+      ctx.fillStyle = '#fb923c';
+      ctx.beginPath();
+      ctx.arc(ai.x * sx, ai.y * sy, detailed ? 4 : 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Phase 4: Illusion Temple 3v3 Altars, Relic & Blue/Red Fighters
+  if (world.illusionTemple) {
+    const it = world.illusionTemple;
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(BLUE_ALTAR_POS.x * sx - 5, BLUE_ALTAR_POS.y * sy - 5, 10, 10);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(RED_ALTAR_POS.x * sx - 5, RED_ALTAR_POS.y * sy - 5, 10, 10);
+
+    for (const f of it.fighters) {
+      if (f.isPlayerControlled || !f.alive) continue;
+      ctx.fillStyle = f.team === 'blue' ? '#60a5fa' : '#f87171';
+      ctx.beginPath();
+      ctx.arc(f.x * sx, f.y * sy, detailed ? 4.2 : 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (it.relic.status !== 'respawning') {
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(it.relic.x * sx, it.relic.y * sy, detailed ? 5 : 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Phase 4: AI Party Teammates (bright sky-blue dots)
+  for (const mate of world.aiParty) {
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(mate.x * sx, mate.y * sy, detailed ? 3.8 : 2.4, 0, Math.PI * 2);
     ctx.fill();
   }
 

@@ -60,11 +60,12 @@ function bootstrap(): void {
   }
 
   let hud: GameHud;
-  let world = buildWorld(initialPlayer, loaded?.extensions?.phase3);
+  let world = buildWorld(initialPlayer, loaded?.extensions?.phase3, loaded?.extensions?.phase4);
 
   function buildWorld(
     playerData: typeof initialPlayer,
-    phase3State?: NonNullable<typeof loaded>['extensions']['phase3']
+    phase3State?: NonNullable<typeof loaded>['extensions']['phase3'],
+    phase4State?: NonNullable<typeof loaded>['extensions']['phase4']
   ): GameWorld {
     return new GameWorld(
       playerData,
@@ -94,7 +95,8 @@ function bootstrap(): void {
         },
       },
       quality,
-      phase3State
+      phase3State,
+      phase4State
     );
   }
 

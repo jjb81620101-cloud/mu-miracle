@@ -679,6 +679,83 @@ export class HeroRig {
     }
   }
 
+  /**
+   * Syncs a simulated 3D hero rig (AI Party teammates, Chaos Castle rivals, or Illusion Temple 3v3 fighters)
+   * with full class armor, weapons, luminous wings, +glow, and optional faction floor ring color.
+   */
+  syncSimulatedHero(opts: {
+    classId: ClassId;
+    enhanceLevel: number;
+    hasWings: boolean;
+    teamRingColor?: string;
+    armorTint?: string;
+  }): void {
+    const key = `sim|${opts.classId}|${opts.enhanceLevel}|${opts.hasWings ? 1 : 0}|${opts.teamRingColor ?? ''}|${opts.armorTint ?? ''}`;
+    if (key === this.lastAppearanceKey) return;
+    this.lastAppearanceKey = key;
+
+    const cls = CLASSES[opts.classId];
+    this.armorMat.color.set(opts.armorTint ?? cls.primaryColor);
+    this.trimMat.color.set(cls.secondaryColor);
+    this.capeMat.color.set(opts.teamRingColor ?? cls.primaryColor);
+    this.weaponMat.color.set('#e2e8f0');
+
+    const glow = getGlowTier(opts.enhanceLevel);
+    if (glow.intensity > 0) {
+      this.baseArmorEmissive.set(glow.tintColor);
+      this.baseArmorEmissiveInt = 0.14 + glow.intensity * 0.34;
+      this.armorMat.emissive.copy(this.baseArmorEmissive);
+      this.armorMat.emissiveIntensity = this.baseArmorEmissiveInt;
+      this.trimMat.emissive.set(glow.tintColor);
+      this.trimMat.emissiveIntensity = 0.16 + glow.intensity * 0.36;
+    } else {
+      this.baseArmorEmissive.setHex(0x000000);
+      this.baseArmorEmissiveInt = 0;
+      this.armorMat.emissive.setHex(0x000000);
+      this.armorMat.emissiveIntensity = 0;
+      this.trimMat.emissive.setHex(0x000000);
+      this.trimMat.emissiveIntensity = 0;
+    }
+
+    this.weaponGlowMat.color.set(cls.accentColor);
+    this.weaponGlowMat.emissive.set(cls.secondaryColor);
+    this.weaponGlowMat.emissiveIntensity = 0.65;
+
+    this.rebuildWeaponMesh(opts.classId);
+    this.rebuildShieldMesh(opts.classId === 'dk', cls.primaryColor, cls.secondaryColor);
+
+    if (opts.hasWings) {
+      this.rebuildWingGeometry(opts.enhanceLevel >= 11 ? 2 : 1);
+      this.wingsGroup.visible = true;
+      this.wingsGroup.scale.setScalar(0.92);
+      this.wingMat.color.set(cls.secondaryColor);
+      this.wingMat.emissive.set(cls.primaryColor);
+      this.wingMat.emissiveIntensity = 0.68;
+      this.wingGlowMat.color.set(cls.accentColor);
+      this.wingGlowMat.opacity = 0.5;
+    } else {
+      this.wingsGroup.visible = false;
+    }
+
+    // Faction / AI teammate floor ring
+    const runeMat = this.floorRuneMesh.material as THREE.MeshBasicMaterial;
+    if (opts.teamRingColor) {
+      runeMat.color.set(opts.teamRingColor);
+      runeMat.opacity = 0.72;
+    } else {
+      runeMat.opacity = 0.32;
+      runeMat.color.set(cls.secondaryColor);
+    }
+
+    for (let i = 0; i < this.auraRings.length; i++) {
+      this.auraRings[i].visible = false;
+    }
+    for (let i = 0; i < this.auraMotes.length; i++) {
+      this.auraMotes[i].visible = false;
+    }
+    this.heroLight.intensity = 0; // Keep mobile WebGL light count lean!
+  }
+
   animate(
     t: number,
     isMoving: boolean,

@@ -18,7 +18,7 @@ export type BloodCastleStage =
   | 'failed';
 
 export interface InstanceRewardSummary {
-  kind: 'blood_castle' | 'devil_square';
+  kind: 'blood_castle' | 'devil_square' | 'chaos_castle' | 'illusion_temple';
   tier: 1 | 2 | 3 | 4 | 5;
   victory: boolean;
   title: string;
@@ -32,6 +32,11 @@ export interface InstanceRewardSummary {
   rankings?: DevilSquareRankEntry[];
   playerRank?: number;
   playerScore?: number;
+  /** Phase 4 Arena extra summary stats */
+  arenaStats?: {
+    label: string;
+    value: string;
+  }[];
 }
 
 export interface BloodCastleRunState {

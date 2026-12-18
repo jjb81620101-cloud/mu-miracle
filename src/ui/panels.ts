@@ -10,6 +10,10 @@ import { ALL_EXC_AFFIXES, getExcellentRarityLabel } from '../data/excellent';
 import { getItemTemplate, getShopCatalog } from '../data/items';
 import { MAP_ORDER, MAPS } from '../data/maps';
 import type { GameWorld } from '../engine/world';
+import {
+  AI_PARTY_ROSTER,
+  MAX_AI_TEAMMATES,
+} from '../systems/aiParty';
 import { executeChaosRecipe, previewChaosRecipe } from '../systems/chaosMachine';
 import {
   acceptClassChangeQuest,
@@ -31,6 +35,20 @@ import {
   previewLifeOption,
 } from '../systems/enhancement';
 import {
+  CASTLE_SIEGE_SKIP_NOTICE,
+  claimGuildQuestReward,
+  createPlayerGuild,
+  donateToGuild,
+  ensureGuildQuestsCurrent,
+  getGuildLevelBonus,
+  GUILD_DONATE_CONTRIBUTION,
+  GUILD_DONATE_ZEN_COST,
+  guildExpRequiredForLevel,
+  joinPresetGuild,
+  leaveGuild,
+  SIMULATED_GUILD_PRESETS,
+} from '../systems/guild';
+import {
   countTicketsForTier,
   type InstanceRewardSummary,
 } from '../systems/instances';
@@ -46,6 +64,15 @@ import {
   getMaxInventorySlots,
 } from '../systems/loot';
 import {
+  generateLocalAiChatReply,
+  getPkStageSpec,
+  PK_STAGE_SPECS,
+  pushSimulatedChat,
+  resetPkToNeutral,
+  simulateHeroDeed,
+  simulatePkDuel,
+} from '../systems/pkSim';
+import {
   checkSkillBookLearn,
   getClassSkills,
   isSkillLearned,
@@ -59,7 +86,13 @@ import {
   getItemEffectiveStats,
 } from '../systems/stats';
 import { formatCountdownMs } from '../systems/worldEvents';
-import type { ClassId, EquipSlot, ItemInstance, StatKey } from '../types/game';
+import type {
+  ClassId,
+  EquipSlot,
+  ItemInstance,
+  SimulatedChatChannel,
+  StatKey,
+} from '../types/game';
 import { renderMinimapCanvas } from './minimap';
 
 export type ModalType =
@@ -69,6 +102,7 @@ export type ModalType =
   | 'enhance'
   | 'chaos_goblin'
   | 'events'
+  | 'social'
   | 'instance_result'
   | 'teleport'
   | 'shop'
@@ -77,7 +111,14 @@ export type ModalType =
   | 'auto_config';
 
 export type ChaosTabType = ChaosRecipeCategory | 'enhance_high';
-export type EventsTabType = 'hotspots' | 'daily' | 'blood_castle' | 'devil_square';
+export type EventsTabType =
+  | 'hotspots'
+  | 'daily'
+  | 'blood_castle'
+  | 'devil_square'
+  | 'chaos_castle'
+  | 'illusion_temple';
+export type SocialTabType = 'party' | 'guild' | 'pk_chat';
 
 const SLOT_LABELS: Array<{ slot: EquipSlot; label: string }> = [
   { slot: 'mainHand', label: '主武器' },
@@ -107,6 +148,8 @@ export class PanelManager {
   enhanceTargetUid: string | null = null;
   chaosTab: ChaosTabType = 'wings';
   eventsTab: EventsTabType = 'hotspots';
+  socialTab: SocialTabType = 'party';
+  chatChannel: SimulatedChatChannel = 'world';
   instanceResult: InstanceRewardSummary | null = null;
   lastKundunReveal: string | null = null;
   chaosForgeState: 'idle' | 'forging' | 'success' | 'fail' = 'idle';
@@ -160,8 +203,9 @@ export class PanelManager {
       inventory: '🎒 背包紙娃娃與擴充倉庫',
       enhance: '💎 寶石強化與追加系統',
       chaos_goblin: '🔥 瑪雅哥布林合成爐 (Chaos Goblin)',
-      events: '🌟 世界熱點、每日任務與活動副本',
-      instance_result: '🏆 副本結算與獎勵領取',
+      events: '🌟 世界熱點、副本與模擬競技場',
+      social: '👥 本機模擬社交中心（AI組隊・公會・PK展示）',
+      instance_result: '🏆 活動結算與獎勵領取',
       teleport: '🌀 奇蹟大陸傳送陣',
       shop: '🛒 城鎮商店與裝備修理',
       minimap: `🗺️ ${this.world.map.name} 全景小地圖（點擊尋路）`,
@@ -207,6 +251,9 @@ export class PanelManager {
         break;
       case 'events':
         this.renderEventsCenter(body);
+        break;
+      case 'social':
+        this.renderSocialHub(body);
         break;
       case 'instance_result':
         this.renderInstanceResult(body);
@@ -1501,14 +1548,16 @@ export class PanelManager {
     const phase3 = ev.phase3;
     ensureDailyQuestsCurrent(phase3, p.level, now);
 
-    // 4-tab switcher
+    // 6-tab switcher (Open-world Hotspots, Daily, Blood Castle, Devil Square, Chaos Castle, Illusion Temple)
     const tabBar = document.createElement('div');
-    tabBar.className = 'mu-chaos-tabs';
+    tabBar.className = 'mu-events-tabs';
     const tabs: Array<{ id: EventsTabType; label: string }> = [
       { id: 'hotspots', label: '🐉 黃金/BOSS' },
       { id: 'daily', label: '📜 每日任務' },
       { id: 'blood_castle', label: '🏰 血色城堡' },
       { id: 'devil_square', label: '🔥 惡魔廣場' },
+      { id: 'chaos_castle', label: '💀 混沌城堡' },
+      { id: 'illusion_temple', label: '🏛️ 幻影寺院' },
     ];
     for (const t of tabs) {
       const btn = document.createElement('button');
@@ -1772,6 +1821,88 @@ export class PanelManager {
       return;
     }
 
+    if (this.eventsTab === 'chaos_castle') {
+      const p4 = this.world.phase4;
+      const ccSec = document.createElement('div');
+      ccSec.className = 'mu-section';
+      ccSec.innerHTML = `
+        <div class="mu-section-title">
+          <span>💀 混沌城堡（Chaos Castle・簡化版）</span>
+          <span class="mu-marquee-tag">【本機模擬】</span>
+        </div>
+        <div class="mu-arena-banner chaos">
+          <strong>🌋 空中高台多方混戰 ＋ 地板崩落縮圈機制</strong>
+          <div class="mu-list-sub" style="margin-top:4px">
+            • 單人混戰對抗 5 名【本機模擬】AI 勇者與 6 隻混沌魔物，彼此無陣營各自為戰！<br/>
+            • 隨倒數外圈石板將發紅震動警示（6秒），接著實體崩塌墜落深淵，迫使向中心核心收縮！<br/>
+            • 累積奪冠：<strong>${p4.chaosCastleWins} 次</strong>${p4.chaosCastleBestRank ? ` ｜ 最佳名次：第 ${p4.chaosCastleBestRank} 名` : ''}<br/>
+            • 獎勵：大量經驗、祝福／靈魂／創造寶石、奪冠必掉 🎁 昆頓寶盒！
+          </div>
+        </div>
+        <div class="mu-list-sub">
+          ※ 與「幻影寺院 3v3 奪旗」為兩個完全獨立的競技活動，混沌城堡主打「個人大逃殺＋縮圈崩塌」。
+        </div>
+      `;
+      const act = document.createElement('div');
+      act.className = 'mu-card-actions';
+      const enterCcBtn = document.createElement('button');
+      enterCcBtn.className = 'mu-btn danger';
+      enterCcBtn.id = 'btn-enter-chaos-castle';
+      enterCcBtn.textContent = this.world.isInInstance()
+        ? '目前已在活動副本中'
+        : '💀 立即進入混沌城堡（免門票・本機模擬）';
+      enterCcBtn.disabled = this.world.isInInstance();
+      enterCcBtn.addEventListener('click', () => {
+        const res = this.world.enterChaosCastle();
+        if (res.ok) this.close();
+      });
+      act.append(enterCcBtn);
+      ccSec.append(act);
+      body.append(ccSec);
+      return;
+    }
+
+    if (this.eventsTab === 'illusion_temple') {
+      const p4 = this.world.phase4;
+      const itSec = document.createElement('div');
+      itSec.className = 'mu-section';
+      itSec.innerHTML = `
+        <div class="mu-section-title">
+          <span>🏛️ 幻影寺院（Illusion Temple・簡化版）</span>
+          <span class="mu-marquee-tag">【本機模擬】</span>
+        </div>
+        <div class="mu-arena-banner temple">
+          <strong>⚔️ 3v3 雙陣營奪旗運送聖物（聖光藍方 vs 暗影紅方）</strong>
+          <div class="mu-list-sub" style="margin-top:4px">
+            • 藍方（玩家＋2 名本機模擬友方 AI）對決紅方（3 名本機模擬敵方 AI），全場 3v3 團戰！<br/>
+            • 搶奪中央祭壇的「👑 黃金聖物」並護送回左側「🛡️ 聖光藍方祭壇」即可得 1 分（先達 3 分勝利）！<br/>
+            • 累積勝場：<strong>${p4.illusionTempleWins} 勝</strong> ｜ 累積達陣得分：<strong>${p4.illusionTempleGoalsTotal ?? 0} 分</strong><br/>
+            • 獎勵：大量經驗、靈魂／生命寶石、勝利必掉 🎁 昆頓寶盒！
+          </div>
+        </div>
+        <div class="mu-list-sub">
+          ※ 注意：幻影寺院為「3v3 雙陣營奪旗運送聖物」，與混沌城堡之「個人混戰縮圈」完全獨立！
+        </div>
+      `;
+      const act = document.createElement('div');
+      act.className = 'mu-card-actions';
+      const enterItBtn = document.createElement('button');
+      enterItBtn.className = 'mu-btn';
+      enterItBtn.id = 'btn-enter-illusion-temple';
+      enterItBtn.textContent = this.world.isInInstance()
+        ? '目前已在活動副本中'
+        : '🏛️ 立即進入幻影寺院 3v3（免門票・本機模擬）';
+      enterItBtn.disabled = this.world.isInInstance();
+      enterItBtn.addEventListener('click', () => {
+        const res = this.world.enterIllusionTemple();
+        if (res.ok) this.close();
+      });
+      act.append(enterItBtn);
+      itSec.append(act);
+      body.append(itSec);
+      return;
+    }
+
     // Devil Square tab
     const dsSec = document.createElement('div');
     dsSec.className = 'mu-section';
@@ -1851,6 +1982,24 @@ export class PanelManager {
       </div>
     `;
 
+    if (res.arenaStats && res.arenaStats.length > 0) {
+      const statWrap = document.createElement('div');
+      statWrap.className = 'mu-rank-table';
+      statWrap.innerHTML = `
+        <div class="mu-section-title">
+          <span>📊 競技活動戰績統計</span>
+          <span class="mu-marquee-tag">【本機模擬】</span>
+        </div>
+      `;
+      for (const st of res.arenaStats) {
+        const row = document.createElement('div');
+        row.className = 'mu-rank-row';
+        row.innerHTML = `<span>${st.label}</span><strong style="color:#fde047">${st.value}</strong>`;
+        statWrap.append(row);
+      }
+      sec.append(statWrap);
+    }
+
     if (res.rankings && res.rankings.length > 0) {
       const rankWrap = document.createElement('div');
       rankWrap.className = 'mu-rank-table';
@@ -1886,6 +2035,501 @@ export class PanelManager {
     actions.append(bagBtn, okBtn);
     sec.append(actions);
     body.append(sec);
+  }
+
+  private renderSocialHub(body: HTMLElement): void {
+    const p4 = this.world.phase4;
+
+    const notice = document.createElement('div');
+    notice.className = 'mu-sim-disclaimer';
+    notice.innerHTML =
+      '<strong>🤖【本機模擬社交說明】</strong>本頁所有組隊隊友、公會成員、PK 紅名展示與聊天頻道皆為<strong>本機 AI 模擬</strong>，不假裝真人連線。';
+    body.append(notice);
+
+    const tabBar = document.createElement('div');
+    tabBar.className = 'mu-social-tabs';
+    const tabs: Array<{ id: SocialTabType; label: string }> = [
+      { id: 'party', label: `🤝 AI組隊 (${1 + p4.aiPartyMembers.length}/5)` },
+      { id: 'guild', label: `🏰 公會${p4.guild ? ` Lv.${p4.guild.level}` : ''}` },
+      { id: 'pk_chat', label: '⚔️ PK展示 / 聊天' },
+    ];
+    for (const t of tabs) {
+      const btn = document.createElement('button');
+      btn.className = `mu-btn sm ${this.socialTab === t.id ? '' : 'secondary'}`;
+      btn.textContent = t.label;
+      btn.addEventListener('click', () => {
+        this.socialTab = t.id;
+        this.render();
+      });
+      tabBar.append(btn);
+    }
+    body.append(tabBar);
+
+    if (this.socialTab === 'party') {
+      this.renderSocialPartyTab(body);
+      return;
+    }
+    if (this.socialTab === 'guild') {
+      this.renderSocialGuildTab(body);
+      return;
+    }
+    this.renderSocialPkChatTab(body);
+  }
+
+  private renderSocialPartyTab(body: HTMLElement): void {
+    const p = this.world.player;
+    const p4 = this.world.phase4;
+    const bonus = this.world.getPartyExpBonus();
+
+    // 1. Party Synergy Summary Card
+    const sumSec = document.createElement('div');
+    sumSec.className = 'mu-section';
+    sumSec.innerHTML = `
+      <div class="mu-section-title">
+        <span>🤝 5 人小隊狀態（本機 AI 模擬隊友）</span>
+        <span style="color:#4ade80;font-weight:800">總經驗 +${bonus.totalBonusPct}%</span>
+      </div>
+      <div class="mu-synergy-box">
+        <div>👥 隊伍人數：<strong>${bonus.partySize} / 5 人</strong>（人數加成 +${bonus.sizeBonusPct}%）</div>
+        <div>✨ 職業搭配：<strong>${bonus.distinctClassCount} 種不同職業</strong>（${bonus.synergyLabel}）</div>
+        <div class="mu-list-sub">
+          ※ 已招募的 AI 隊友會直接現身於 3D 場景跟隨作戰、施放各職業招牌技，智弓隊友將自動施放治療／攻擊／防禦之光！
+        </div>
+      </div>
+    `;
+
+    const quickRow = document.createElement('div');
+    quickRow.className = 'mu-card-actions';
+    const fillBtn = document.createElement('button');
+    fillBtn.className = 'mu-btn sm gold-btn';
+    fillBtn.id = 'btn-autofill-party';
+    fillBtn.textContent = '⚡ 一鍵組滿五職業黃金小隊 (+64% EXP)';
+    fillBtn.disabled = p4.aiPartyMembers.length >= MAX_AI_TEAMMATES;
+    fillBtn.addEventListener('click', () => {
+      this.world.autoFillAiParty();
+      this.cb.onRefresh();
+      this.render();
+    });
+    quickRow.append(fillBtn);
+    sumSec.append(quickRow);
+
+    // Current Party Slots
+    const selfRow = document.createElement('div');
+    selfRow.className = 'mu-list-row';
+    selfRow.innerHTML = `
+      <div class="mu-list-info">
+        <strong style="color:#4ade80">👑 ${p.name}（隊長・自己）</strong>
+        <span class="mu-list-sub">職業：${getClassDisplayName(p.classId, p.jobTier)} · Lv.${p.level}</span>
+      </div>
+      <span class="mu-pill exc">隊長</span>
+    `;
+    sumSec.append(selfRow);
+
+    for (const m of p4.aiPartyMembers) {
+      const clsName = CLASSES[m.classId].names[0];
+      const row = document.createElement('div');
+      row.className = 'mu-list-row';
+      row.innerHTML = `
+        <div class="mu-list-info">
+          <strong style="color:#7dd3fc">${m.name} <span class="mu-marquee-tag">[本機模擬]</span></strong>
+          <span class="mu-list-sub">${clsName} · Lv.${p.level} · ${m.roleTag ?? 'AI 模擬隊友'}</span>
+        </div>
+      `;
+      const leaveBtn = document.createElement('button');
+      leaveBtn.className = 'mu-btn sm danger';
+      leaveBtn.textContent = '請離';
+      leaveBtn.addEventListener('click', () => {
+        this.world.dismissAiMember(m.id);
+        this.cb.onRefresh();
+        this.render();
+      });
+      row.append(leaveBtn);
+      sumSec.append(row);
+    }
+
+    body.append(sumSec);
+
+    // 2. Recruitable AI Roster (Covers all 5 classes)
+    const rosterSec = document.createElement('div');
+    rosterSec.className = 'mu-section';
+    rosterSec.innerHTML = `
+      <div class="mu-section-title">
+        <span>📋 招募本機 AI 模擬隊友（覆蓋五大職業）</span>
+        <span class="mu-list-sub">${p4.aiPartyMembers.length}/${MAX_AI_TEAMMATES} 名</span>
+      </div>
+    `;
+
+    for (const bp of AI_PARTY_ROSTER) {
+      const inParty = p4.aiPartyMembers.some((m) => m.id === bp.id);
+      const clsDef = CLASSES[bp.classId];
+      const row = document.createElement('div');
+      row.className = 'mu-list-row';
+      row.innerHTML = `
+        <div class="mu-list-info">
+          <strong>${bp.name} <span class="mu-pill opt">${clsDef.names[0]}</span> <span class="mu-list-sub">[本機模擬]</span></strong>
+          <span class="mu-list-sub" style="color:#fde68a">${bp.roleTag}</span>
+          <span class="mu-list-sub">${bp.description}</span>
+        </div>
+      `;
+      const recBtn = document.createElement('button');
+      recBtn.className = `mu-btn sm ${inParty ? 'secondary' : 'success'}`;
+      recBtn.textContent = inParty ? '✓ 已入隊' : '招募';
+      recBtn.disabled = inParty || p4.aiPartyMembers.length >= MAX_AI_TEAMMATES;
+      recBtn.addEventListener('click', () => {
+        this.world.recruitAiMember(bp.id);
+        this.cb.onRefresh();
+        this.render();
+      });
+      row.append(recBtn);
+      rosterSec.append(row);
+    }
+    body.append(rosterSec);
+  }
+
+  private renderSocialGuildTab(body: HTMLElement): void {
+    const p = this.world.player;
+    const p4 = this.world.phase4;
+
+    if (!p4.guild) {
+      // Create Custom Guild
+      const createSec = document.createElement('div');
+      createSec.className = 'mu-section';
+      createSec.innerHTML = `
+        <div class="mu-section-title">
+          <span>🏰 建立專屬公會（含 5 名本機模擬 AI 成員）</span>
+          <span class="mu-marquee-tag">【本機模擬】</span>
+        </div>
+        <div class="mu-guild-form">
+          <input id="inp-guild-name" class="mu-input" type="text" maxlength="14" placeholder="輸入公會名稱（例：奇蹟光輝）" value="奇蹟光輝" />
+          <input id="inp-guild-motto" class="mu-input" type="text" maxlength="40" placeholder="公會宣言" value="五職齊心，征戰奇蹟大陸！" />
+          <button class="mu-btn sm gold-btn" id="btn-create-guild">✨ 建立公會（免費）</button>
+        </div>
+      `;
+      createSec.querySelector('#btn-create-guild')!.addEventListener('click', () => {
+        const nameEl = createSec.querySelector('#inp-guild-name') as HTMLInputElement;
+        const mottoEl = createSec.querySelector('#inp-guild-motto') as HTMLInputElement;
+        const res = createPlayerGuild(p4, p, nameEl.value, mottoEl.value);
+        if (res.ok) {
+          this.world.markDirty();
+          this.cb.onRefresh();
+        }
+        this.cb.onToast(res.message, res.ok ? 'gold' : 'danger');
+        this.render();
+      });
+      body.append(createSec);
+
+      // Or Join Preset Simulated Guilds
+      const joinSec = document.createElement('div');
+      joinSec.className = 'mu-section';
+      joinSec.innerHTML = `<div class="mu-section-title"><span>📋 加入本機模擬公會</span></div>`;
+      for (const preset of SIMULATED_GUILD_PRESETS) {
+        const row = document.createElement('div');
+        row.className = 'mu-list-row';
+        row.innerHTML = `
+          <div class="mu-list-info">
+            <strong style="color:#fde047">🏰 ${preset.name} <span class="mu-pill opt">Lv.${preset.baseLevel}</span></strong>
+            <span class="mu-list-sub">${preset.motto}</span>
+            <span class="mu-list-sub">AI 模擬成員：${preset.members.length} 人</span>
+          </div>
+        `;
+        const joinBtn = document.createElement('button');
+        joinBtn.className = 'mu-btn sm success';
+        joinBtn.textContent = '加入公會';
+        joinBtn.addEventListener('click', () => {
+          const res = joinPresetGuild(p4, p, preset.id);
+          if (res.ok) {
+            this.world.markDirty();
+            this.cb.onRefresh();
+          }
+          this.cb.onToast(res.message, res.ok ? 'gold' : 'danger');
+          this.render();
+        });
+        row.append(joinBtn);
+        joinSec.append(row);
+      }
+      body.append(joinSec);
+    } else {
+      const g = p4.guild;
+      ensureGuildQuestsCurrent(g);
+      const reqExp = guildExpRequiredForLevel(g.level);
+      const expPct = Math.min(100, Math.round((g.exp / Math.max(1, reqExp)) * 100));
+      const bonus = getGuildLevelBonus(g);
+
+      // 1. Guild Info & Donate Card
+      const infoSec = document.createElement('div');
+      infoSec.className = 'mu-section';
+      infoSec.innerHTML = `
+        <div class="mu-section-title">
+          <span>🏰 ${g.name} <span class="mu-pill exc">Lv.${g.level}</span></span>
+          <span class="mu-zen-txt">個人貢獻：${g.contribution}</span>
+        </div>
+        <div class="mu-list-sub">${g.motto}</div>
+        <div class="mu-dq-bar"><div class="mu-dq-fill" style="width:${expPct}%"></div></div>
+        <div class="mu-list-sub">公會經驗：${g.exp}/${reqExp} ｜ ${bonus.summary}</div>
+      `;
+      const gActions = document.createElement('div');
+      gActions.className = 'mu-card-actions';
+
+      const donateBtn = document.createElement('button');
+      donateBtn.className = 'mu-btn sm gold-btn';
+      donateBtn.id = 'btn-guild-donate';
+      donateBtn.textContent = `💰 捐獻 ${GUILD_DONATE_ZEN_COST.toLocaleString()} Zen (+${GUILD_DONATE_CONTRIBUTION} 貢獻)`;
+      donateBtn.disabled = p.zen < GUILD_DONATE_ZEN_COST;
+      donateBtn.addEventListener('click', () => {
+        const res = donateToGuild(p4, p);
+        if (res.ok) {
+          this.world.markDirty();
+          this.cb.onRefresh();
+        }
+        this.cb.onToast(res.message, res.ok ? 'gold' : 'danger');
+        this.render();
+      });
+
+      const exitBtn = document.createElement('button');
+      exitBtn.className = 'mu-btn sm secondary';
+      exitBtn.textContent = '退出公會';
+      exitBtn.addEventListener('click', () => {
+        const res = leaveGuild(p4);
+        this.world.markDirty();
+        this.cb.onRefresh();
+        this.cb.onToast(res.message, 'info');
+        this.render();
+      });
+
+      gActions.append(donateBtn, exitBtn);
+      infoSec.append(gActions);
+      body.append(infoSec);
+
+      // 2. Daily & Weekly Guild Quests
+      const qSec = document.createElement('div');
+      qSec.className = 'mu-section';
+      qSec.innerHTML = `
+        <div class="mu-section-title">
+          <span>📜 公會每日／每週任務</span>
+          <span class="mu-list-sub">完成領取貢獻、金幣與寶石</span>
+        </div>
+      `;
+      for (const q of g.quests) {
+        const pct = Math.min(100, Math.round((q.progress / Math.max(1, q.target)) * 100));
+        const done = q.progress >= q.target;
+        const itemLabel = q.rewardItemId ? ` · ${getItemTemplate(q.rewardItemId).name}×${q.rewardItemQty ?? 1}` : '';
+        const card = document.createElement('div');
+        card.className = 'mu-dq-card';
+        card.innerHTML = `
+          <div class="mu-dq-head">
+            <span class="mu-dq-cat" style="border-color:${q.period === 'daily' ? '#38bdf8' : '#c084fc'};color:${q.period === 'daily' ? '#7dd3fc' : '#e9d5ff'}">
+              ${q.period === 'daily' ? '每日' : '每週'}
+            </span>
+            <strong>${q.title}</strong>
+            <span class="mu-dq-count">${q.progress}/${q.target}</span>
+          </div>
+          <div class="mu-list-sub">${q.description}</div>
+          <div class="mu-dq-bar"><div class="mu-dq-fill" style="width:${pct}%"></div></div>
+          <div class="mu-dq-foot">
+            <span class="mu-list-sub">獎勵：貢獻 +${q.rewardContribution} · +${q.rewardZen.toLocaleString()} Zen${itemLabel}</span>
+          </div>
+        `;
+        const claimBtn = document.createElement('button');
+        claimBtn.className = `mu-btn sm ${q.claimed ? 'secondary' : done ? 'success' : 'secondary'}`;
+        claimBtn.textContent = q.claimed ? '✓ 已領取' : done ? '🎁 領獎' : '進行中';
+        claimBtn.disabled = q.claimed || !done;
+        claimBtn.addEventListener('click', () => {
+          const res = claimGuildQuestReward(p4, p, q.id);
+          if (res.ok) {
+            this.world.triggerChaosForgeVfx(true);
+            this.world.markDirty();
+            this.cb.onRefresh();
+          }
+          this.cb.onToast(res.message, res.ok ? 'gold' : 'danger');
+          this.render();
+        });
+        card.querySelector('.mu-dq-foot')!.append(claimBtn);
+        qSec.append(card);
+      }
+      body.append(qSec);
+
+      // 3. AI Guild Members List (Explicitly marked as Local Simulated)
+      const memSec = document.createElement('div');
+      memSec.className = 'mu-section';
+      memSec.innerHTML = `
+        <div class="mu-section-title">
+          <span>👥 公會成員名單（${g.members.length} 人）</span>
+          <span class="mu-marquee-tag">【本機模擬成員】</span>
+        </div>
+      `;
+      for (const m of g.members) {
+        const row = document.createElement('div');
+        row.className = 'mu-list-row';
+        row.innerHTML = `
+          <div class="mu-list-info">
+            <strong style="color:${m.isPlayer ? '#4ade80' : '#f8fafc'}">
+              ${m.name} <span class="mu-pill opt">${m.rank}</span>
+            </strong>
+            <span class="mu-list-sub">${CLASSES[m.classId].names[0]} Lv.${m.isPlayer ? p.level : m.level} · ${m.status}</span>
+          </div>
+          <span class="mu-zen-txt" style="font-size:11px">週貢獻 ${m.weeklyContribution}</span>
+        `;
+        memSec.append(row);
+      }
+      body.append(memSec);
+    }
+
+    // Castle Siege Skip Notice (Per Design Report Spec)
+    const siegeSec = document.createElement('div');
+    siegeSec.className = 'mu-section';
+    siegeSec.innerHTML = `
+      <div class="mu-section-title">
+        <span>⚔️ 羅蘭攻城戰（Castle Siege）規格說明</span>
+        <span class="mu-pill opt">略過真版</span>
+      </div>
+      <div class="mu-list-sub">${CASTLE_SIEGE_SKIP_NOTICE}</div>
+    `;
+    body.append(siegeSec);
+  }
+
+  private renderSocialPkChatTab(body: HTMLElement): void {
+    const p = this.world.player;
+    const p4 = this.world.phase4;
+    const stage = getPkStageSpec(p4.pkSim.pkScore);
+
+    // 1. Simulated PK Red-Name Showcase (No real PvP!)
+    const pkSec = document.createElement('div');
+    pkSec.className = 'mu-section';
+    pkSec.innerHTML = `
+      <div class="mu-section-title">
+        <span>⚔️ 模擬 PK 紅名規則展示（不實作真連線 PK）</span>
+        <span class="mu-marquee-tag">【本機模擬】</span>
+      </div>
+      <div class="mu-pk-preview">
+        <div style="font-size:14px;font-weight:900;color:${stage.nameColor}">
+          ${stage.score !== 0 ? `[${stage.shortTag}] ` : ''}${p.name}（目前：${stage.label}）
+        </div>
+        <div class="mu-list-sub" style="margin-top:4px">${stage.ruleDesc}</div>
+        <div class="mu-list-sub">🛡️ 衛兵規則：${stage.guardBehavior}</div>
+        ${
+          stage.score > 0
+            ? `<div class="mu-list-sub" style="color:#fde047">✨ 打怪洗紅進度：${p4.pkSim.washKillsProgress}/5 隻魔物（每 5 殺自動降 1 階惡名）</div>`
+            : ''
+        }
+      </div>
+    `;
+
+    const pkActions = document.createElement('div');
+    pkActions.className = 'mu-card-actions';
+
+    const duelBtn = document.createElement('button');
+    duelBtn.className = 'mu-btn sm danger';
+    duelBtn.id = 'btn-sim-pk-red';
+    duelBtn.textContent = '🔴 模擬切磋 (+1 紅名展示)';
+    duelBtn.addEventListener('click', () => {
+      const res = simulatePkDuel(p4);
+      this.world.markDirty();
+      this.cb.onRefresh();
+      this.cb.onToast(res.message, 'danger');
+      this.render();
+    });
+
+    const heroBtn = document.createElement('button');
+    heroBtn.className = 'mu-btn sm';
+    heroBtn.textContent = '🔵 模擬正義英雄 (藍名)';
+    heroBtn.addEventListener('click', () => {
+      const res = simulateHeroDeed(p4);
+      this.world.markDirty();
+      this.cb.onRefresh();
+      this.cb.onToast(res.message, 'info');
+      this.render();
+    });
+
+    const washBtn = document.createElement('button');
+    washBtn.className = 'mu-btn sm success';
+    washBtn.textContent = '⚪ 一鍵洗紅 (白名)';
+    washBtn.addEventListener('click', () => {
+      const res = resetPkToNeutral(p4);
+      this.world.markDirty();
+      this.cb.onRefresh();
+      this.cb.onToast(res.message, 'green');
+      this.render();
+    });
+
+    pkActions.append(duelBtn, heroBtn, washBtn);
+    pkSec.append(pkActions);
+
+    const table = document.createElement('div');
+    table.className = 'mu-pk-table';
+    for (const sp of PK_STAGE_SPECS) {
+      const row = document.createElement('div');
+      row.className = `mu-rank-row ${sp.score === stage.score ? 'me' : ''}`;
+      row.innerHTML = `
+        <strong style="color:${sp.nameColor}">${sp.label}</strong>
+        <span class="mu-list-sub" style="text-align:right">惡名值 ${sp.score}</span>
+      `;
+      table.append(row);
+    }
+    pkSec.append(table);
+    body.append(pkSec);
+
+    // 2. Local Simulated Chat Channel & Log
+    const chatSec = document.createElement('div');
+    chatSec.className = 'mu-section';
+    chatSec.innerHTML = `
+      <div class="mu-section-title">
+        <span>💬 模擬聊天頻道（AI 戰友即時互動）</span>
+        <span class="mu-marquee-tag">【本機模擬】</span>
+      </div>
+    `;
+
+    const chBar = document.createElement('div');
+    chBar.className = 'mu-card-actions';
+    const chList: Array<{ id: SimulatedChatChannel; label: string }> = [
+      { id: 'world', label: '世界' },
+      { id: 'guild', label: '公會' },
+      { id: 'party', label: '隊伍' },
+    ];
+    for (const c of chList) {
+      const b = document.createElement('button');
+      b.className = `mu-btn sm ${this.chatChannel === c.id ? '' : 'secondary'}`;
+      b.textContent = `【本機模擬・${c.label}】`;
+      b.addEventListener('click', () => {
+        this.chatChannel = c.id;
+        this.render();
+      });
+      chBar.append(b);
+    }
+    chatSec.append(chBar);
+
+    const feed = document.createElement('div');
+    feed.className = 'mu-chat-feed';
+    const logs = p4.chatLog ?? [];
+    if (logs.length === 0) {
+      feed.innerHTML = `<div class="mu-list-sub">【本機模擬】輸入訊息測試與 AI 隊友／公會成員互動（例：幫我加 Buff、混沌城堡怎麼打）！</div>`;
+    } else {
+      for (const m of logs.slice(-8)) {
+        const line = document.createElement('div');
+        line.className = 'mu-chat-line';
+        const chTag = m.channel === 'guild' ? '公會' : m.channel === 'party' ? '隊伍' : '世界';
+        line.innerHTML = `<span class="mu-marquee-tag">【本機模擬・${chTag}】</span><strong>${m.sender}：</strong><span>${m.text}</span>`;
+        feed.append(line);
+      }
+    }
+    chatSec.append(feed);
+
+    const sendRow = document.createElement('div');
+    sendRow.className = 'mu-chat-send';
+    sendRow.innerHTML = `
+      <input id="inp-sim-chat" class="mu-input" type="text" maxlength="60" placeholder="輸入本機模擬聊天訊息..." />
+      <button class="mu-btn sm" id="btn-sim-chat-send">發送</button>
+    `;
+    sendRow.querySelector('#btn-sim-chat-send')!.addEventListener('click', () => {
+      const inp = sendRow.querySelector('#inp-sim-chat') as HTMLInputElement;
+      const txt = inp.value.trim();
+      if (!txt) return;
+      pushSimulatedChat(p4, this.chatChannel, p.name, txt, false);
+      generateLocalAiChatReply(p4, this.chatChannel, txt);
+      this.world.markDirty();
+      this.render();
+    });
+    chatSec.append(sendRow);
+    body.append(chatSec);
   }
 
   private renderAutoConfig(body: HTMLElement): void {

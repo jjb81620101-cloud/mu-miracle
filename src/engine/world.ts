@@ -3,6 +3,24 @@ import { getItemTemplate } from '../data/items';
 import { getMapDef, MAPS } from '../data/maps';
 import { getMonsterTemplate } from '../data/monsters';
 import { getSkillDef } from '../data/skills';
+import {
+  autoFillFiveClassParty,
+  computePartyExpBonus,
+  dismissAiTeammate,
+  recruitAiTeammate,
+  syncAiTeammateEntities,
+  type AiTeammateEntity,
+  type PartyExpBonusBreakdown,
+} from '../systems/aiParty';
+import {
+  CHAOS_CASTLE_CENTER_X,
+  CHAOS_CASTLE_CENTER_Y,
+  createChaosCastleRun,
+  isPointInsideChaosPlatform,
+  settleChaosCastleRun,
+  tickChaosCastleFloor,
+  type ChaosCastleRunState,
+} from '../systems/chaosCastle';
 import { recordQuestTokenCollected } from '../systems/classChange';
 import {
   buildBuffFromSkill,
@@ -15,6 +33,19 @@ import {
   recordDailyQuestProgress,
 } from '../systems/dailyQuests';
 import { ExtensionRegistry } from '../systems/extensions';
+import {
+  ensureGuildQuestsCurrent,
+  getGuildLevelBonus,
+  recordGuildQuestProgress,
+} from '../systems/guild';
+import {
+  applyDamageToTempleFighter,
+  BLUE_ALTAR_POS,
+  createIllusionTempleRun,
+  settleIllusionTempleRun,
+  tickIllusionTempleRun,
+  type IllusionTempleRunState,
+} from '../systems/illusionTemple';
 import {
   checkAndConsumeDungeonTicket,
   createBloodCastleRun,
@@ -33,7 +64,12 @@ import {
 } from '../systems/instances';
 import { awardExperience, calculateEffectiveExp } from '../systems/leveling';
 import { addItemToInventory, createItemInstance, rollMonsterDrops } from '../systems/loot';
-import type { ThrottledSaveManager } from '../systems/save';
+import { recordKillForPkWash } from '../systems/pkSim';
+import {
+  createDefaultPhase4State,
+  isEphemeralInstanceMap,
+  type ThrottledSaveManager,
+} from '../systems/save';
 import { isSkillLearned } from '../systems/skillBooks';
 import {
   canFlyToIcarus,
@@ -55,6 +91,7 @@ import type {
   MonsterTemplate,
   NpcDef,
   Phase3ExtensionState,
+  Phase4ExtensionState,
   PlayerSaveData,
   SkillDef,
 } from '../types/game';
@@ -147,10 +184,15 @@ export class GameWorld {
   readonly quality: AdaptiveQualityController;
   readonly extensions = new ExtensionRegistry();
   readonly worldEvents: WorldEventManager;
+  readonly phase4: Phase4ExtensionState;
 
   // Phase 3 Active Dungeon Instances
   bloodCastle: BloodCastleRunState | null = null;
   devilSquare: DevilSquareRunState | null = null;
+  // Phase 4 Active AI Party & Competitive Arenas
+  aiParty: AiTeammateEntity[] = [];
+  chaosCastle: ChaosCastleRunState | null = null;
+  illusionTemple: IllusionTempleRunState | null = null;
   lastInstanceSummary: InstanceRewardSummary | null = null;
 
   // Player kinematic / combat state
@@ -185,7 +227,8 @@ export class GameWorld {
     saveManager?: ThrottledSaveManager,
     callbacks: WorldCallbacks = {},
     quality?: AdaptiveQualityController,
-    initialPhase3?: Phase3ExtensionState
+    initialPhase3?: Phase3ExtensionState,
+    initialPhase4?: Phase4ExtensionState
   ) {
     this.player = player;
     this.saveManager = saveManager;
@@ -193,7 +236,29 @@ export class GameWorld {
     this.quality = quality ?? new AdaptiveQualityController();
     this.worldEvents = new WorldEventManager(initialPhase3);
     ensureDailyQuestsCurrent(this.worldEvents.phase3, this.player.level);
+
+    const defP4 = createDefaultPhase4State();
+    this.phase4 = initialPhase4
+      ? {
+          ...defP4,
+          ...initialPhase4,
+          aiPartyMembers: Array.isArray(initialPhase4.aiPartyMembers)
+            ? initialPhase4.aiPartyMembers.map((m) => ({ ...m }))
+            : [],
+          pkSim: {
+            ...defP4.pkSim,
+            ...(initialPhase4.pkSim ?? {}),
+          },
+          chatLog: Array.isArray(initialPhase4.chatLog) ? [...initialPhase4.chatLog] : [],
+        }
+      : defP4;
+    if (this.phase4.guild) {
+      ensureGuildQuestsCurrent(this.phase4.guild);
+      this.phase4.guildContribution = this.phase4.guild.contribution;
+    }
+
     this.saveManager?.setPhase3Provider(() => this.worldEvents.phase3);
+    this.saveManager?.setPhase4Provider(() => this.phase4);
     this.map = getMapDef(player.mapId);
     this.derived = computeDerivedStats(this.player, this.activeBuffs);
     this.player.hp = Math.min(this.derived.maxHp, Math.max(1, this.player.hp));
@@ -202,6 +267,7 @@ export class GameWorld {
     this.cameraY = this.player.y;
     this.populateMapMonsters();
     this.syncEventMonstersForCurrentMap();
+    this.syncAiParty(true);
   }
 
   recomputeStats(): void {
@@ -343,8 +409,11 @@ export class GameWorld {
     this.portalCooldown = 1.6;
     if (targetMapId !== 'blood_castle') this.bloodCastle = null;
     if (targetMapId !== 'devil_square') this.devilSquare = null;
+    if (targetMapId !== 'chaos_castle') this.chaosCastle = null;
+    if (targetMapId !== 'illusion_temple') this.illusionTemple = null;
     this.populateMapMonsters();
     this.syncEventMonstersForCurrentMap();
+    this.syncAiParty(true);
 
     // Arrival golden ring VFX
     this.particles.spawn(
@@ -378,7 +447,7 @@ export class GameWorld {
   // ============================================================================
 
   isInInstance(): boolean {
-    return this.map.id === 'blood_castle' || this.map.id === 'devil_square';
+    return isEphemeralInstanceMap(this.map.id);
   }
 
   private spawnDynamicMonster(
@@ -802,6 +871,14 @@ export class GameWorld {
   }
 
   exitInstance(): void {
+    if (this.chaosCastle && !this.chaosCastle.settled) {
+      this.finishChaosCastleNow(false);
+      return;
+    }
+    if (this.illusionTemple && !this.illusionTemple.settled) {
+      this.finishIllusionTempleNow();
+      return;
+    }
     if (this.devilSquare && !this.devilSquare.settled) {
       this.finishDevilSquareNow();
       return;
@@ -815,6 +892,731 @@ export class GameWorld {
       this.changeMap(retMap, { bypassChecks: true, x: retX, y: retY });
       this.callbacks.onToast?.('已離開血色城堡，返回開放世界。', 'info');
     }
+  }
+
+  // ============================================================================
+  // Phase 4: AI 5-Man Party (Local Simulated), Chaos Castle & Illusion Temple
+  // ============================================================================
+
+  getPartyExpBonus(): PartyExpBonusBreakdown {
+    return computePartyExpBonus(this.player.classId, this.phase4.aiPartyMembers);
+  }
+
+  syncAiParty(reposition = false): void {
+    if (this.map.id === 'chaos_castle' || this.map.id === 'illusion_temple') {
+      this.aiParty = [];
+      return;
+    }
+    this.aiParty = syncAiTeammateEntities(
+      reposition ? [] : this.aiParty,
+      this.phase4.aiPartyMembers,
+      this.player.x,
+      this.player.y,
+      this.player.level,
+      this.derived.maxHp
+    );
+  }
+
+  recruitAiMember(candidateId: string): { ok: boolean; message: string } {
+    const res = recruitAiTeammate(this.phase4, candidateId, this.player.level);
+    if (res.ok) {
+      this.syncAiParty(false);
+      this.markDirty();
+      this.saveManager?.flushNow(this.player);
+    }
+    this.callbacks.onToast?.(res.message, res.ok ? 'gold' : 'danger');
+    return res;
+  }
+
+  dismissAiMember(memberId: string): { ok: boolean; message: string } {
+    const res = dismissAiTeammate(this.phase4, memberId);
+    if (res.ok) {
+      this.syncAiParty(false);
+      this.markDirty();
+      this.saveManager?.flushNow(this.player);
+    }
+    this.callbacks.onToast?.(res.message, res.ok ? 'info' : 'danger');
+    return res;
+  }
+
+  autoFillAiParty(): { addedCount: number; message: string } {
+    const res = autoFillFiveClassParty(
+      this.phase4,
+      this.player.classId,
+      this.player.level
+    );
+    this.syncAiParty(false);
+    this.markDirty();
+    this.saveManager?.flushNow(this.player);
+    this.callbacks.onToast?.(res.message, 'gold');
+    return res;
+  }
+
+  private applyPartyBuffToPlayer(
+    type: ActiveBuff['type'],
+    value: number,
+    duration: number,
+    sourceName: string,
+    color: string
+  ): void {
+    const existing = this.activeBuffs.find((b) => b.type === type);
+    if (existing) {
+      existing.value = Math.max(existing.value, value);
+      existing.remaining = duration;
+      existing.duration = duration;
+      existing.sourceName = sourceName;
+    } else {
+      this.activeBuffs.push({ type, value, remaining: duration, duration, sourceName });
+    }
+    this.recomputeStats();
+    const budget = this.quality.getProfile().particleBudgetRatio;
+    this.particles.spawn('ring', this.player.x, this.player.y, 0, 0, 12, 62, 0.55, color, '#ffffff', 0, 0, budget);
+    this.floatingTexts.spawn(this.player.x, this.player.y - 48, `${sourceName}!`, 'heal');
+  }
+
+  private updateAiParty(dt: number): void {
+    if (this.aiParty.length === 0) return;
+    const budget = this.quality.getProfile().particleBudgetRatio;
+
+    for (let i = 0; i < this.aiParty.length; i++) {
+      const mate = this.aiParty[i];
+      if (mate.attackAnim > 0) mate.attackAnim = Math.max(0, mate.attackAnim - dt);
+      if (mate.hitFlash > 0) mate.hitFlash = Math.max(0, mate.hitFlash - dt);
+      if (mate.skillCd > 0) mate.skillCd = Math.max(0, mate.skillCd - dt);
+      if (mate.buffCd > 0) mate.buffCd = Math.max(0, mate.buffCd - dt);
+      if (mate.healCd > 0) mate.healCd = Math.max(0, mate.healCd - dt);
+
+      // 1. Fairy Elf AI Teammate Support: 治療之光 + 攻擊之光 + 防禦之光!
+      if (mate.classId === 'fe') {
+        if (mate.healCd <= 0 && this.player.hp < this.derived.maxHp * 0.86) {
+          mate.healCd = 4.2;
+          mate.attackAnim = 0.25;
+          const heal = Math.max(35, Math.round(this.derived.maxHp * 0.24));
+          this.player.hp = Math.min(this.derived.maxHp, this.player.hp + heal);
+          this.particles.spawn('pillar', this.player.x, this.player.y, 0, 0, 28, 48, 0.65, '#4ade80', '#ffffff', 0, 0, budget);
+          this.floatingTexts.spawn(this.player.x, this.player.y - 44, `+${heal} 治療之光`, 'heal');
+        }
+        if (mate.buffCd <= 0) {
+          mate.buffCd = 14;
+          const hasAtk = this.activeBuffs.some((b) => b.type === 'atk' && b.remaining > 10);
+          const hasDef = this.activeBuffs.some((b) => b.type === 'def' && b.remaining > 10);
+          if (!hasAtk && mate.supportSkills.includes('elf_atk_buff')) {
+            mate.attackAnim = 0.24;
+            this.applyPartyBuffToPlayer(
+              'atk',
+              Math.round(18 + this.player.level * 1.4),
+              45,
+              'AI弓手・攻擊之光',
+              '#f97316'
+            );
+          } else if (!hasDef && mate.supportSkills.includes('elf_def_buff')) {
+            mate.attackAnim = 0.24;
+            this.applyPartyBuffToPlayer(
+              'def',
+              Math.round(16 + this.player.level * 1.2),
+              45,
+              'AI弓手・防禦之光',
+              '#38bdf8'
+            );
+          }
+        }
+      } else if (mate.buffCd <= 0 && mate.supportSkills.length > 0) {
+        mate.buffCd = 24;
+        if (mate.classId === 'dl' && !this.activeBuffs.some((b) => b.type === 'crit' && b.remaining > 8)) {
+          this.applyPartyBuffToPlayer('crit', 0.14, 40, 'AI聖導・致命聖印', '#fbbf24');
+        } else if (mate.classId === 'dk' && !this.activeBuffs.some((b) => b.type === 'life' && b.remaining > 8)) {
+          this.applyPartyBuffToPlayer('life', 0.22, 40, 'AI劍士・生命之光', '#ef4444');
+        }
+      }
+
+      // 2. Teleport back if separated too far
+      const distPlayer = Math.hypot(mate.x - this.player.x, mate.y - this.player.y);
+      const formAngle = this.playerFacing + Math.PI + ((i - (this.aiParty.length - 1) * 0.5) * 0.78);
+      const formX = this.player.x + Math.cos(formAngle) * 76;
+      const formY = this.player.y + Math.sin(formAngle) * 76;
+      if (distPlayer > 440) {
+        mate.x = formX;
+        mate.y = formY;
+      }
+
+      // 3. Acquire nearby combat target (prefer player's target or nearest monster within 320px of player)
+      let target: MonsterEntity | null = null;
+      if (this.targetMonsterId !== null) {
+        const pt = this.monsters.find((m) => m.id === this.targetMonsterId && m.alive && !m.invulnerable);
+        if (pt && Math.hypot(pt.x - this.player.x, pt.y - this.player.y) < 380) {
+          target = pt;
+        }
+      }
+      if (!target) {
+        target = this.findNearestAliveMonster(this.player.x, this.player.y, 310);
+      }
+
+      const skill = getSkillDef(mate.signatureSkillId);
+      const desiredRange = Math.max(64, Math.min(220, skill.range - 12));
+      const moveSpeed = Math.max(155, this.derived.moveSpeed * 0.96);
+
+      if (target) {
+        const dx = target.x - mate.x;
+        const dy = target.y - mate.y;
+        const dist = Math.hypot(dx, dy);
+        mate.facing = Math.atan2(dy, dx);
+        if (dist > desiredRange + target.template.radius) {
+          const next = this.moveWithSlide(
+            mate.x,
+            mate.y,
+            (dx / Math.max(1, dist)) * moveSpeed * dt,
+            (dy / Math.max(1, dist)) * moveSpeed * dt,
+            14
+          );
+          mate.x = next.x;
+          mate.y = next.y;
+          mate.moving = true;
+          mate.animPhase += dt * 10;
+        } else {
+          mate.moving = false;
+          mate.animPhase += dt * 2.6;
+          if (mate.skillCd <= 0) {
+            mate.skillCd = Math.max(1.0, skill.cooldown * 1.15);
+            mate.attackAnim = 0.28;
+            this.spawnActorSkillVfx(mate.x, mate.y, target.x, target.y, mate.facing, skill);
+
+            // Deal real damage scaled to player's power (~42% of player hit so player stays star hero!)
+            const baseHit = Math.max(
+              10,
+              Math.round(
+                ((this.derived.physAtkMax + this.derived.magicAtkMax) * 0.26 + this.player.level * 2.2) *
+                  skill.dmgMultiplier
+              )
+            );
+            const rSq = Math.max(68, skill.aoeRadius) ** 2;
+            for (const m of this.monsters) {
+              if (!m.alive || m.invulnerable) continue;
+              const mdx = m.x - target.x;
+              const mdy = m.y - target.y;
+              if (m.id === target.id || mdx * mdx + mdy * mdy <= rSq) {
+                const dmg = Math.max(5, Math.round(baseHit - m.template.defense * 0.35));
+                m.hp -= dmg;
+                m.hitFlash = 0.14;
+                m.aggroed = true;
+                this.floatingTexts.spawn(m.x, m.y - m.template.radius - 10, `${dmg}`, 'normal');
+                if (m.hp <= 0) {
+                  this.handleMonsterDeath(m);
+                }
+                if (skill.aoeRadius <= 0) break;
+              }
+            }
+          }
+        }
+      } else {
+        // Follow player smoothly in formation
+        const dx = formX - mate.x;
+        const dy = formY - mate.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 18) {
+          const next = this.moveWithSlide(
+            mate.x,
+            mate.y,
+            (dx / dist) * moveSpeed * dt,
+            (dy / dist) * moveSpeed * dt,
+            14
+          );
+          mate.x = next.x;
+          mate.y = next.y;
+          mate.facing = Math.atan2(dy, dx);
+          mate.moving = true;
+          mate.animPhase += dt * 10;
+        } else {
+          mate.moving = false;
+          mate.animPhase += dt * 2.4;
+        }
+      }
+    }
+  }
+
+  enterChaosCastle(): { ok: boolean; reason?: string } {
+    if (this.isInInstance()) {
+      return { ok: false, reason: '目前已在活動副本中！' };
+    }
+    const retMap = this.map.id;
+    const retX = this.player.x;
+    const retY = this.player.y;
+    const run = createChaosCastleRun(
+      this.player.level,
+      this.derived.maxHp,
+      retMap,
+      retX,
+      retY
+    );
+
+    this.changeMap('chaos_castle', { bypassChecks: true });
+    this.chaosCastle = run;
+    this.illusionTemple = null;
+    this.bloodCastle = null;
+    this.devilSquare = null;
+    this.aiParty = [];
+    this.player.hp = this.derived.maxHp;
+    this.player.mp = this.derived.maxMp;
+
+    // Spawn 6 Chaos Castle arena monsters around the outer/mid platform!
+    const statScale = Math.max(0.8, 1 + (this.player.level - 1) * 0.09);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.35;
+      const r = i % 2 === 0 ? 330 : 230;
+      const mx = Math.round(CHAOS_CASTLE_CENTER_X + Math.cos(a) * r);
+      const my = Math.round(CHAOS_CASTLE_CENTER_Y + Math.sin(a) * r);
+      this.spawnDynamicMonster(i % 2 === 0 ? 'cc_guard' : 'cc_mage', mx, my, {
+        statScale,
+        levelOverride: Math.max(10, this.player.level),
+        noRespawn: true,
+        spotRadius: 340,
+        aggroed: true,
+      });
+    }
+
+    this.callbacks.onAnnouncement?.({
+      kind: 'dungeon',
+      title: '💀【本機模擬】已進入混沌城堡（Chaos Castle）',
+      body: '高台多方混戰開始！隨倒數外圈地板發光警示後崩落縮圈，請向中心收縮並成為最後生還者！',
+      mapId: 'chaos_castle',
+    });
+    this.markDirty();
+    return { ok: true };
+  }
+
+  finishChaosCastleNow(forceVictory?: boolean): InstanceRewardSummary | null {
+    if (!this.chaosCastle || this.chaosCastle.settled) return null;
+    const run = this.chaosCastle;
+    const aliveMonsters = this.monsters.filter((m) => m.alive).length;
+    const aliveAi = run.aiFighters.filter((a) => a.alive).length;
+    const victory =
+      forceVictory !== undefined
+        ? forceVictory
+        : !run.playerEliminated && aliveMonsters === 0 && aliveAi === 0;
+
+    const summary = settleChaosCastleRun(
+      run,
+      this.player,
+      this.phase4,
+      aliveMonsters,
+      victory
+    );
+    this.lastInstanceSummary = summary;
+    this.recomputeStats();
+    this.player.hp = this.derived.maxHp;
+    this.player.mp = this.derived.maxMp;
+
+    recordDailyQuestProgress(this.worldEvents.phase3, 'event', 1, this.player.level);
+    recordGuildQuestProgress(this.phase4, 'arena', 1);
+
+    const retMap = run.returnMapId;
+    const retX = run.returnX;
+    const retY = run.returnY;
+    this.chaosCastle = null;
+    this.changeMap(retMap, { bypassChecks: true, x: retX, y: retY });
+    this.callbacks.onInstanceSettled?.(summary);
+    this.callbacks.onToast?.(summary.title, victory ? 'gold' : 'info');
+    return summary;
+  }
+
+  private updateChaosCastle(dt: number): void {
+    const run = this.chaosCastle;
+    if (!run || run.settled) return;
+    const budget = this.quality.getProfile().particleBudgetRatio;
+
+    const ev = tickChaosCastleFloor(run, dt, this.player.x, this.player.y);
+
+    if (ev.warningStartedRing !== null) {
+      this.callbacks.onAnnouncement?.({
+        kind: 'world_boss',
+        title: `⚠️【本機模擬】混沌城堡第 ${ev.warningStartedRing + 1} 圈地板發光警示！`,
+        body: '6 秒後外圈石板即將崩塌墜落深淵，請立即往高台中心撤離！',
+        mapId: 'chaos_castle',
+      });
+      this.callbacks.onToast?.(`⚠️ 第 ${ev.warningStartedRing + 1} 圈外緣地板即將崩落！快向中心收縮！`, 'danger');
+    }
+
+    if (ev.collapsedRing !== null) {
+      this.particles.spawn('ring', CHAOS_CASTLE_CENTER_X, CHAOS_CASTLE_CENTER_Y, 0, 0, run.safeRadius, run.safeRadius + 90, 0.85, '#ef4444', '#fde047', 0, 0, budget);
+      this.callbacks.onToast?.(`💥 第 ${ev.collapsedRing + 1} 圈地板崩塌墜落！安全半徑縮小！`, 'gold');
+
+      // Eliminate any monster caught outside collapsed safe ring!
+      for (const m of this.monsters) {
+        if (!m.alive) continue;
+        if (!isPointInsideChaosPlatform(m.x, m.y, run.safeRadius + 6)) {
+          m.alive = false;
+          m.hp = 0;
+          m.deathAnim = 0.01;
+          this.floatingTexts.spawn(m.x, m.y - 28, '墜落淘汰！', 'crit');
+        }
+      }
+    }
+
+    for (const fallenId of ev.fallenAiIds) {
+      const f = run.aiFighters.find((a) => a.id === fallenId);
+      if (f) {
+        this.floatingTexts.spawn(f.x, f.y - 28, `${f.name.split(' ')[0]} 墜落！`, 'crit');
+      }
+    }
+
+    // Player outside collapsed platform -> rapid abyss knock-out damage!
+    if (ev.playerOutsideSafeZone) {
+      run.playerAbyssTickAccum += dt;
+      if (run.playerAbyssTickAccum >= 0.45) {
+        run.playerAbyssTickAccum = 0;
+        const dmg = Math.max(15, Math.round(this.derived.maxHp * 0.18));
+        this.player.hp = Math.max(0, this.player.hp - dmg);
+        this.playerHitFlash = 0.2;
+        this.floatingTexts.spawn(this.player.x, this.player.y - 44, `深淵崩落 -${dmg}`, 'player_hit');
+        if (this.player.hp <= 0) {
+          run.playerEliminated = true;
+          this.finishChaosCastleNow(false);
+          return;
+        }
+      }
+    } else {
+      run.playerAbyssTickAccum = 0;
+    }
+
+    // Step Chaos Castle FFA AI Fighters (fight monsters, each other, and player!)
+    const targetSafeR = run.warningRingIndex !== null ? Math.max(140, run.safeRadius - 125) : run.safeRadius - 35;
+    for (const ai of run.aiFighters) {
+      if (!ai.alive) continue;
+      if (ai.attackAnim > 0) ai.attackAnim = Math.max(0, ai.attackAnim - dt);
+      if (ai.hitFlash > 0) ai.hitFlash = Math.max(0, ai.hitFlash - dt);
+      if (ai.skillCd > 0) ai.skillCd = Math.max(0, ai.skillCd - dt);
+
+      const distCenter = Math.hypot(ai.x - CHAOS_CASTLE_CENTER_X, ai.y - CHAOS_CASTLE_CENTER_Y);
+      if (distCenter > targetSafeR) {
+        // Retreat inward toward center (slightly slower for edge fighters so collapse can catch some!)
+        const dx = CHAOS_CASTLE_CENTER_X - ai.x;
+        const dy = CHAOS_CASTLE_CENTER_Y - ai.y;
+        const spd = 128;
+        ai.x += (dx / Math.max(1, distCenter)) * spd * dt;
+        ai.y += (dy / Math.max(1, distCenter)) * spd * dt;
+        ai.facing = Math.atan2(dy, dx);
+        ai.moving = true;
+        ai.animPhase += dt * 9.5;
+        continue;
+      }
+
+      // Find nearest rival (another AI fighter, monster, or player)
+      let bestTarget: { kind: 'ai' | 'monster' | 'player'; x: number; y: number; dist: number; ref?: unknown } | null = null;
+      const dPlayer = Math.hypot(this.player.x - ai.x, this.player.y - ai.y);
+      bestTarget = { kind: 'player', x: this.player.x, y: this.player.y, dist: dPlayer };
+
+      for (const other of run.aiFighters) {
+        if (!other.alive || other.id === ai.id) continue;
+        const d = Math.hypot(other.x - ai.x, other.y - ai.y);
+        if (d < bestTarget.dist * 0.92) {
+          bestTarget = { kind: 'ai', x: other.x, y: other.y, dist: d, ref: other };
+        }
+      }
+      for (const m of this.monsters) {
+        if (!m.alive) continue;
+        const d = Math.hypot(m.x - ai.x, m.y - ai.y);
+        if (d < bestTarget.dist * 0.95) {
+          bestTarget = { kind: 'monster', x: m.x, y: m.y, dist: d, ref: m };
+        }
+      }
+
+      const skill = getSkillDef(ai.signatureSkillId);
+      const atkRange = ai.classId === 'dw' || ai.classId === 'fe' ? 185 : 86;
+      if (bestTarget.dist > atkRange) {
+        const dx = bestTarget.x - ai.x;
+        const dy = bestTarget.y - ai.y;
+        ai.x += (dx / Math.max(1, bestTarget.dist)) * 124 * dt;
+        ai.y += (dy / Math.max(1, bestTarget.dist)) * 124 * dt;
+        ai.facing = Math.atan2(dy, dx);
+        ai.moving = true;
+        ai.animPhase += dt * 9;
+      } else {
+        ai.moving = false;
+        ai.animPhase += dt * 2.4;
+        ai.facing = Math.atan2(bestTarget.y - ai.y, bestTarget.x - ai.x);
+        if (ai.skillCd <= 0) {
+          ai.skillCd = 1.45;
+          ai.attackAnim = 0.28;
+          this.spawnActorSkillVfx(ai.x, ai.y, bestTarget.x, bestTarget.y, ai.facing, skill);
+          if (bestTarget.kind === 'player') {
+            const dmg = Math.max(4, Math.round(ai.atk * 0.55 - this.derived.defense * 0.22));
+            this.player.hp = Math.max(0, this.player.hp - dmg);
+            this.playerHitFlash = 0.14;
+            this.floatingTexts.spawn(this.player.x, this.player.y - 42, `-${dmg}`, 'player_hit');
+            if (this.player.hp <= 0) {
+              run.playerEliminated = true;
+              this.finishChaosCastleNow(false);
+              return;
+            }
+          } else if (bestTarget.kind === 'ai') {
+            const victim = bestTarget.ref as typeof ai;
+            const dmg = Math.max(12, Math.round(ai.atk * 0.85));
+            victim.hp = Math.max(0, victim.hp - dmg);
+            victim.hitFlash = 0.14;
+            if (victim.hp <= 0) {
+              victim.alive = false;
+              ai.kills += 1;
+              this.floatingTexts.spawn(victim.x, victim.y - 26, '淘汰！', 'crit');
+            }
+          } else if (bestTarget.kind === 'monster') {
+            const mob = bestTarget.ref as MonsterEntity;
+            mob.hp -= Math.max(10, Math.round(ai.atk * 0.9));
+            mob.hitFlash = 0.14;
+            if (mob.hp <= 0) {
+              mob.alive = false;
+              mob.deathAnim = 0.01;
+              ai.kills += 1;
+            }
+          }
+        }
+      }
+    }
+
+    // Check victory / end condition
+    const aliveOpponents =
+      run.aiFighters.filter((a) => a.alive).length +
+      this.monsters.filter((m) => m.alive).length;
+    if (aliveOpponents === 0) {
+      this.finishChaosCastleNow(true);
+    } else if (ev.timeExpired) {
+      this.finishChaosCastleNow(false);
+    }
+  }
+
+  enterIllusionTemple(): { ok: boolean; reason?: string } {
+    if (this.isInInstance()) {
+      return { ok: false, reason: '目前已在活動副本中！' };
+    }
+    const retMap = this.map.id;
+    const retX = this.player.x;
+    const retY = this.player.y;
+    const run = createIllusionTempleRun(
+      this.player,
+      this.derived.maxHp,
+      retMap,
+      retX,
+      retY
+    );
+
+    this.changeMap('illusion_temple', { bypassChecks: true });
+    this.illusionTemple = run;
+    this.chaosCastle = null;
+    this.bloodCastle = null;
+    this.devilSquare = null;
+    this.aiParty = [];
+    this.player.hp = this.derived.maxHp;
+    this.player.mp = this.derived.maxMp;
+
+    this.callbacks.onAnnouncement?.({
+      kind: 'dungeon',
+      title: '🏛️【本機模擬】已進入幻影寺院 3v3 奪旗戰（Illusion Temple）',
+      body: '3v3 雙陣營奪旗運送聖物！搶奪中央黃金聖物並護送回左側「聖光藍方祭壇」先得 3 分獲勝！',
+      mapId: 'illusion_temple',
+    });
+    this.markDirty();
+    return { ok: true };
+  }
+
+  finishIllusionTempleNow(): InstanceRewardSummary | null {
+    if (!this.illusionTemple || this.illusionTemple.settled) return null;
+    const run = this.illusionTemple;
+    const summary = settleIllusionTempleRun(run, this.player, this.phase4);
+    this.lastInstanceSummary = summary;
+    this.recomputeStats();
+    this.player.hp = this.derived.maxHp;
+    this.player.mp = this.derived.maxMp;
+
+    recordDailyQuestProgress(this.worldEvents.phase3, 'event', 1, this.player.level);
+    recordGuildQuestProgress(this.phase4, 'arena', 1);
+
+    const retMap = run.returnMapId;
+    const retX = run.returnX;
+    const retY = run.returnY;
+    this.illusionTemple = null;
+    this.changeMap(retMap, { bypassChecks: true, x: retX, y: retY });
+    this.callbacks.onInstanceSettled?.(summary);
+    this.callbacks.onToast?.(summary.title, summary.victory ? 'gold' : 'info');
+    return summary;
+  }
+
+  private updateIllusionTemple(dt: number): void {
+    const run = this.illusionTemple;
+    if (!run || run.settled) return;
+    const budget = this.quality.getProfile().particleBudgetRatio;
+
+    const ev = tickIllusionTempleRun(run, dt, {
+      x: this.player.x,
+      y: this.player.y,
+      hp: this.player.hp,
+      maxHp: this.derived.maxHp,
+      facing: this.playerFacing,
+    });
+
+    if (ev.pickedUpBy) {
+      this.particles.spawn('pillar', run.relic.x, run.relic.y, 0, 0, 34, 62, 0.85, '#fde047', '#ffffff', 0, 0, budget);
+      this.callbacks.onToast?.(
+        `👑 ${ev.pickedUpBy.name} 奪得中央聖物！（${ev.pickedUpBy.team === 'blue' ? '聖光藍方' : '暗影紅方'}）`,
+        ev.pickedUpBy.team === 'blue' ? 'gold' : 'danger'
+      );
+    }
+
+    if (ev.droppedAt) {
+      this.particles.spawn('ring', ev.droppedAt.x, ev.droppedAt.y, 0, 0, 14, 72, 0.55, '#fde047', '#f97316', 0, 0, budget);
+      this.callbacks.onToast?.('⚡ 聖物持有者倒地！聖物已掉落於戰場中！', 'info');
+    }
+
+    if (ev.scoredTeam && ev.scoredBy) {
+      const ax = ev.scoredTeam === 'blue' ? BLUE_ALTAR_POS.x : 1350;
+      const ay = BLUE_ALTAR_POS.y;
+      this.particles.spawn('pillar', ax, ay, 0, 0, 52, 92, 1.2, ev.scoredTeam === 'blue' ? '#38bdf8' : '#ef4444', '#fde047', 0, 0, budget);
+      this.callbacks.onAnnouncement?.({
+        kind: 'dungeon',
+        title: `🏆【本機模擬】${ev.scoredTeam === 'blue' ? '聖光藍方' : '暗影紅方'} 成功運送聖物得分！`,
+        body: `目前比數：藍方 ${run.blueScore} : ${run.redScore} 紅方（先達 ${run.targetScore} 分獲勝）`,
+        mapId: 'illusion_temple',
+      });
+    }
+
+    for (const hit of ev.combatHits) {
+      const skill = getSkillDef(hit.attacker.signatureSkillId);
+      this.spawnActorSkillVfx(
+        hit.attacker.x,
+        hit.attacker.y,
+        hit.victim.x,
+        hit.victim.y,
+        hit.attacker.facing,
+        skill
+      );
+      if (hit.victim.id === 'blue_player') {
+        const reduced = Math.max(4, Math.round(hit.damage * 0.55));
+        this.player.hp = Math.max(0, this.player.hp - reduced);
+        this.playerHitFlash = 0.14;
+        this.floatingTexts.spawn(this.player.x, this.player.y - 42, `-${reduced}`, 'player_hit');
+        if (this.player.hp <= 0) {
+          this.player.hp = this.derived.maxHp;
+          this.player.mp = this.derived.maxMp;
+          this.player.x = 320;
+          this.player.y = 550;
+          this.moveTarget = null;
+          if (run.relic.status === 'carried' && run.relic.carrierId === 'blue_player') {
+            run.relic.status = 'dropped';
+            run.relic.carrierId = null;
+            run.relic.carrierTeam = null;
+          }
+          this.callbacks.onToast?.('重傷返回聖光藍方祭壇重整！', 'danger');
+        }
+      } else {
+        this.floatingTexts.spawn(hit.victim.x, hit.victim.y - 28, `${hit.damage}`, 'normal');
+      }
+    }
+
+    if (ev.matchEnded) {
+      this.finishIllusionTempleNow();
+    }
+  }
+
+  private spawnActorSkillVfx(
+    ox: number,
+    oy: number,
+    tx: number,
+    ty: number,
+    angle: number,
+    skill: SkillDef
+  ): void {
+    const budget = this.quality.getProfile().particleBudgetRatio;
+    if (skill.visual === 'evil_spirits') {
+      for (let i = 0; i < 3; i++) {
+        const a = angle + (i - 1) * 0.6;
+        this.projectiles.spawn({
+          fromPlayer: true,
+          style: 'evil_spirit',
+          x: ox,
+          y: oy,
+          vx: Math.cos(a) * 230,
+          vy: Math.sin(a) * 230,
+          angle: a,
+          maxAge: 0.55,
+          radius: 14,
+          color: '#6366f1',
+          accentColor: '#c084fc',
+          skillId: skill.id,
+          piercing: true,
+          wobblePhase: i,
+          wobbleAmp: 3.5,
+          damageOverride: 0,
+        });
+      }
+      return;
+    }
+    if (skill.visual === 'triple_shot' || skill.visual === 'penetration') {
+      for (const off of [-0.2, 0, 0.2]) {
+        const a = angle + off;
+        this.projectiles.spawn({
+          fromPlayer: true,
+          style: 'arrow',
+          x: ox,
+          y: oy,
+          vx: Math.cos(a) * 410,
+          vy: Math.sin(a) * 410,
+          angle: a,
+          maxAge: 0.52,
+          radius: 10,
+          color: skill.color,
+          accentColor: '#fef08a',
+          skillId: skill.id,
+          piercing: false,
+          wobblePhase: 0,
+          wobbleAmp: 0,
+          damageOverride: 0,
+        });
+      }
+      return;
+    }
+    if (skill.visual === 'power_slash') {
+      this.projectiles.spawn({
+        fromPlayer: true,
+        style: 'crescent',
+        x: ox,
+        y: oy,
+        vx: Math.cos(angle) * 330,
+        vy: Math.sin(angle) * 330,
+        angle,
+        maxAge: 0.52,
+        radius: 20,
+        color: '#a855f7',
+        accentColor: '#f5d0fe',
+        skillId: skill.id,
+        piercing: true,
+        wobblePhase: 0,
+        wobbleAmp: 0,
+        damageOverride: 0,
+      });
+      return;
+    }
+    if (skill.visual === 'fire_burst') {
+      this.projectiles.spawn({
+        fromPlayer: true,
+        style: 'fire_chain',
+        x: ox,
+        y: oy,
+        vx: Math.cos(angle) * 340,
+        vy: Math.sin(angle) * 340,
+        angle,
+        maxAge: 0.48,
+        radius: 16,
+        color: '#fbbf24',
+        accentColor: '#fef08a',
+        skillId: skill.id,
+        piercing: true,
+        wobblePhase: 0,
+        wobbleAmp: 1.8,
+        damageOverride: 0,
+      });
+      this.particles.spawn('ring', tx, ty, 0, 0, 12, 76, 0.45, '#f59e0b', '#fef08a', 0, 0, budget);
+      return;
+    }
+    // Twisting slash / melee default
+    this.particles.spawn('slash_arc', ox, oy, 0, 0, 52, 74, 0.36, skill.color, '#ffffff', angle, 12, budget);
+    this.particles.spawn('ring', tx, ty, 0, 0, 10, 58, 0.38, skill.color, '#ffffff', 0, 0, budget);
   }
 
   setMoveTarget(x: number, y: number): void {
@@ -1028,6 +1830,55 @@ export class GameWorld {
       const dy = target.y - this.player.y;
       if (dx * dx + dy * dy <= (skill.range + target.template.radius + 20) ** 2) {
         this.applyPlayerHitToMonster(target, skill);
+      }
+    }
+
+    // Phase 4: Also allow player skills to strike Chaos Castle AI rivals & Illusion Temple Red Team AI!
+    const arenaHitRadius = Math.max(skill.range + 45, skill.aoeRadius + 40);
+    const arenaHitRSq = arenaHitRadius * arenaHitRadius;
+    const rawArenaHit = Math.max(
+      18,
+      Math.round(
+        ((skill.useMagic ? this.derived.magicAtkMax : this.derived.physAtkMax) * 0.92 +
+          this.player.level * 2.5) *
+          skill.dmgMultiplier
+      )
+    );
+
+    if (this.chaosCastle && !this.chaosCastle.settled) {
+      for (const ai of this.chaosCastle.aiFighters) {
+        if (!ai.alive) continue;
+        const dx = ai.x - this.player.x;
+        const dy = ai.y - this.player.y;
+        if (dx * dx + dy * dy <= arenaHitRSq) {
+          ai.hp = Math.max(0, ai.hp - rawArenaHit);
+          ai.hitFlash = 0.16;
+          this.floatingTexts.spawn(ai.x, ai.y - 30, `${rawArenaHit}`, 'crit');
+          if (ai.hp <= 0) {
+            ai.alive = false;
+            this.chaosCastle.playerKills += 1;
+            this.floatingTexts.spawn(ai.x, ai.y - 46, '淘汰對手！', 'excellent');
+          }
+          if (skill.aoeRadius <= 0) break;
+        }
+      }
+    }
+
+    if (this.illusionTemple && !this.illusionTemple.settled) {
+      for (const f of this.illusionTemple.fighters) {
+        if (!f.alive || f.team !== 'red') continue;
+        const dx = f.x - this.player.x;
+        const dy = f.y - this.player.y;
+        if (dx * dx + dy * dy <= arenaHitRSq) {
+          const hitRes = applyDamageToTempleFighter(this.illusionTemple, f.id, rawArenaHit, 'blue_player');
+          if (hitRes.hit) {
+            this.floatingTexts.spawn(f.x, f.y - 30, `${rawArenaHit}`, 'crit');
+            if (hitRes.killed) {
+              this.floatingTexts.spawn(f.x, f.y - 46, hitRes.droppedRelic ? '奪回聖物！' : '擊退紅方！', 'excellent');
+            }
+          }
+          if (skill.aoeRadius <= 0) break;
+        }
       }
     }
 
@@ -1415,6 +2266,19 @@ export class GameWorld {
     }
 
     this.player.killsTotal += 1;
+    if (this.chaosCastle && !this.chaosCastle.settled) {
+      this.chaosCastle.playerKills += 1;
+    }
+
+    // Phase 4: Guild daily/weekly kill quest progress & simulated PK red-name wash!
+    const guildDone = recordGuildQuestProgress(this.phase4, 'kill', 1);
+    for (const gq of guildDone) {
+      this.callbacks.onToast?.(`🏰 公會任務完成：【${gq.title}】可前往公會領獎！`, 'gold');
+    }
+    const washRes = recordKillForPkWash(this.phase4);
+    if (washRes.washed) {
+      this.callbacks.onToast?.(`【本機模擬 PK】打怪洗紅成功 → ${washRes.stage.label}`, 'green');
+    }
 
     // Daily Quest 'kill' tracking
     const killDone = recordDailyQuestProgress(
@@ -1520,12 +2384,23 @@ export class GameWorld {
       this.player.mp = Math.min(this.derived.maxMp, this.player.mp + rec);
     }
 
-    // EXP with authentic level-difference decay
-    const gainedExp = calculateEffectiveExp(
+    // EXP with authentic level-difference decay + Phase 4 AI Party & Guild EXP Bonuses!
+    const baseEffectiveExp = calculateEffectiveExp(
       monster.template.exp,
       this.player.level,
       monster.template.level
     );
+    const partyBonus = this.getPartyExpBonus();
+    const guildBonus = getGuildLevelBonus(this.phase4.guild);
+    const gainedExp =
+      baseEffectiveExp > 0
+        ? Math.max(
+            1,
+            Math.round(
+              baseEffectiveExp * partyBonus.multiplier * (1 + guildBonus.expBonusPct / 100)
+            )
+          )
+        : 0;
     if (gainedExp > 0) {
       const lvRes = awardExperience(this.player, gainedExp);
       this.floatingTexts.spawn(monster.x, monster.y - 26, `+${gainedExp} EXP`, 'exp');
@@ -1759,6 +2634,11 @@ export class GameWorld {
     // Update monsters (tiered AI Hz + sleeping offscreen + straight-line chase & collision slide)
     this.updateMonsters(dt);
 
+    // Phase 4: Update AI 5-man Party Teammates (in open world & PvE dungeons)
+    if (!this.chaosCastle && !this.illusionTemple) {
+      this.updateAiParty(dt);
+    }
+
     // Update projectiles, particles, floating texts
     this.updateProjectiles(dt);
     this.particles.update(dt);
@@ -1861,6 +2741,18 @@ export class GameWorld {
         this.finishDevilSquareNow();
         return;
       }
+    }
+
+    // Phase 4 Active Chaos Castle instance simulation
+    if (this.chaosCastle && !this.chaosCastle.settled) {
+      this.updateChaosCastle(dt);
+      if (!this.chaosCastle) return;
+    }
+
+    // Phase 4 Active Illusion Temple 3v3 instance simulation
+    if (this.illusionTemple && !this.illusionTemple.settled) {
+      this.updateIllusionTemple(dt);
+      if (!this.illusionTemple) return;
     }
 
     this.extensions.emitTick(dt, {
@@ -1990,6 +2882,57 @@ export class GameWorld {
           return;
         }
         this.moveTarget = { x: 600, y: 1090 };
+        return;
+      }
+    }
+
+    // 2.6. Smart Phase 4 Chaos Castle Auto-Hunt (stay inside shrinking ring & fight AI rivals/monsters!)
+    if (this.chaosCastle && !this.chaosCastle.settled) {
+      const safeTargetR =
+        this.chaosCastle.warningRingIndex !== null
+          ? Math.max(120, this.chaosCastle.safeRadius - 125)
+          : this.chaosCastle.safeRadius - 50;
+      const distC = Math.hypot(
+        this.player.x - CHAOS_CASTLE_CENTER_X,
+        this.player.y - CHAOS_CASTLE_CENTER_Y
+      );
+      if (distC > safeTargetR) {
+        this.moveTarget = { x: CHAOS_CASTLE_CENTER_X, y: CHAOS_CASTLE_CENTER_Y };
+        return;
+      }
+      const aliveAi = this.chaosCastle.aiFighters.find((a) => a.alive);
+      if (aliveAi) {
+        const d = Math.hypot(aliveAi.x - this.player.x, aliveAi.y - this.player.y);
+        if (d > 95) {
+          this.moveTarget = { x: aliveAi.x, y: aliveAi.y };
+        } else if (this.playerGlobalCd <= 0) {
+          this.playerFacing = Math.atan2(aliveAi.y - this.player.y, aliveAi.x - this.player.x);
+          this.castSkill(this.pickBestReadyAttackSkill().id);
+        }
+        return;
+      }
+    }
+
+    // 2.7. Smart Phase 4 Illusion Temple 3v3 Auto-Hunt (grab Relic, deliver to Blue Altar, or intercept Red!)
+    if (this.illusionTemple && !this.illusionTemple.settled) {
+      const it = this.illusionTemple;
+      if (it.relic.status === 'carried' && it.relic.carrierId === 'blue_player') {
+        this.moveTarget = { x: BLUE_ALTAR_POS.x, y: BLUE_ALTAR_POS.y };
+        return;
+      }
+      if (it.relic.status === 'pedestal' || it.relic.status === 'dropped') {
+        this.moveTarget = { x: it.relic.x, y: it.relic.y };
+        return;
+      }
+      const redEnemy = it.fighters.find((f) => f.alive && f.team === 'red');
+      if (redEnemy) {
+        const d = Math.hypot(redEnemy.x - this.player.x, redEnemy.y - this.player.y);
+        if (d > 95) {
+          this.moveTarget = { x: redEnemy.x, y: redEnemy.y };
+        } else if (this.playerGlobalCd <= 0) {
+          this.playerFacing = Math.atan2(redEnemy.y - this.player.y, redEnemy.x - this.player.x);
+          this.castSkill(this.pickBestReadyAttackSkill().id);
+        }
         return;
       }
     }

@@ -1,4 +1,14 @@
 import * as THREE from 'three';
+import {
+  CHAOS_CASTLE_CENTER_X,
+  CHAOS_CASTLE_CENTER_Y,
+  CHAOS_CASTLE_RING_RADII,
+} from '../../systems/chaosCastle';
+import {
+  BLUE_ALTAR_POS,
+  RED_ALTAR_POS,
+  RELIC_PEDESTAL_POS,
+} from '../../systems/illusionTemple';
 import type { MapDef, ObstacleDef } from '../../types/game';
 import { createNpcRig } from './heroMesh';
 import {
@@ -13,6 +23,13 @@ import {
 
 export const WORLD_SCALE = 0.036;
 
+export interface ChaosRingVisual {
+  ringIndex: 0 | 1 | 2;
+  group: THREE.Group;
+  segments: Array<{ mesh: THREE.Mesh; baseAngle: number }>;
+  material: THREE.MeshStandardMaterial;
+}
+
 export interface MapEnvironment {
   group: THREE.Group;
   causticsLayer1?: THREE.Mesh;
@@ -22,6 +39,9 @@ export interface MapEnvironment {
   flames: Array<{ sprite: THREE.Sprite; light?: THREE.PointLight; phase: number }>;
   portals: THREE.Object3D[];
   npcRunes: THREE.Object3D[];
+  chaosRings?: ChaosRingVisual[];
+  chaosSafeRing?: THREE.Mesh;
+  templeRelicGroup?: THREE.Group;
   dispose: () => void;
 }
 
@@ -95,6 +115,24 @@ export function applyBiomeLightingAndFog(
       hemiLight.groundColor.setHex(0x280c1c);
       hemiLight.intensity = 1.05;
       break;
+    case 'chaos_castle':
+      scene.background = new THREE.Color(0x1a070b);
+      scene.fog = new THREE.FogExp2(0x26090f, 0.017);
+      dirLight.color.setHex(0xfdba74);
+      dirLight.intensity = 2.15;
+      hemiLight.color.setHex(0xf97316);
+      hemiLight.groundColor.setHex(0x3b0910);
+      hemiLight.intensity = 1.05;
+      break;
+    case 'illusion_temple':
+      scene.background = new THREE.Color(0x081529);
+      scene.fog = new THREE.FogExp2(0x0c1e38, 0.015);
+      dirLight.color.setHex(0xe0f2fe);
+      dirLight.intensity = 2.2;
+      hemiLight.color.setHex(0x38bdf8);
+      hemiLight.groundColor.setHex(0x172554);
+      hemiLight.intensity = 1.12;
+      break;
     default: // Lorencia grass_fortress (rich dark-fantasy twilight!)
       scene.background = new THREE.Color(0x0d1514);
       scene.fog = new THREE.FogExp2(0x111c19, 0.015);
@@ -129,7 +167,8 @@ export function buildMapEnvironment(map: MapDef): MapEnvironment {
   });
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(w3, h3, 1, 1), groundMat);
   ground.rotation.x = -Math.PI * 0.5;
-  ground.position.set(w3 * 0.5, 0, h3 * 0.5);
+  // In Chaos Castle, drop the base terrain deep into the glowing magma abyss so the collapsing platform floats!
+  ground.position.set(w3 * 0.5, map.biome === 'chaos_castle' ? -7.5 : 0, h3 * 0.5);
   ground.receiveShadow = true;
   group.add(ground);
 
@@ -356,6 +395,271 @@ export function buildMapEnvironment(map: MapDef): MapEnvironment {
     group.add(altarLight);
   }
 
+  // 2.6. Phase 4 Dedicated 3D Arenas: Chaos Castle (Collapsing Platform Rings) & Illusion Temple (3v3 Dual Altars + Relic)
+  let chaosRings: ChaosRingVisual[] | undefined;
+  let chaosSafeRing: THREE.Mesh | undefined;
+  let templeRelicGroup: THREE.Group | undefined;
+
+  if (map.biome === 'chaos_castle') {
+    const cx = CHAOS_CASTLE_CENTER_X * WORLD_SCALE;
+    const cz = CHAOS_CASTLE_CENTER_Y * WORLD_SCALE;
+    chaosRings = [];
+
+    // Glowing magma abyss mist below the high platform
+    const abyssGlow = new THREE.Mesh(
+      new THREE.CircleGeometry(28, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x991b1b,
+        transparent: true,
+        opacity: 0.42,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    abyssGlow.rotation.x = -Math.PI * 0.5;
+    abyssGlow.position.set(cx, -6.2, cz);
+    group.add(abyssGlow);
+
+    // Core permanent stone sanctuary (innermost circle, radius 185)
+    const coreR = CHAOS_CASTLE_RING_RADII[3] * WORLD_SCALE;
+    const coreSlab = new THREE.Mesh(
+      new THREE.CylinderGeometry(coreR, coreR * 0.94, 1.4, 16),
+      stoneMat
+    );
+    coreSlab.position.set(cx, -0.7, cz);
+    coreSlab.receiveShadow = true;
+    group.add(coreSlab);
+
+    const coreRune = new THREE.Mesh(
+      new THREE.PlaneGeometry(coreR * 1.7, coreR * 1.7),
+      new THREE.MeshBasicMaterial({
+        map: getRuneRingTexture(),
+        color: 0xf97316,
+        transparent: true,
+        opacity: 0.55,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    coreRune.rotation.x = -Math.PI * 0.5;
+    coreRune.position.set(cx, 0.04, cz);
+    group.add(coreRune);
+    npcRunes.push(coreRune);
+
+    // 3 Collapsing Outer Stone Rings (Ring 0: 380..480, Ring 1: 280..380, Ring 2: 185..280)
+    const ringBounds: Array<[number, number, 0 | 1 | 2]> = [
+      [CHAOS_CASTLE_RING_RADII[1] * WORLD_SCALE, CHAOS_CASTLE_RING_RADII[0] * WORLD_SCALE, 0],
+      [CHAOS_CASTLE_RING_RADII[2] * WORLD_SCALE, CHAOS_CASTLE_RING_RADII[1] * WORLD_SCALE, 1],
+      [CHAOS_CASTLE_RING_RADII[3] * WORLD_SCALE, CHAOS_CASTLE_RING_RADII[2] * WORLD_SCALE, 2],
+    ];
+
+    for (const [innerR, outerR, ringIdx] of ringBounds) {
+      const rGroup = new THREE.Group();
+      rGroup.position.set(cx, 0, cz);
+      const rMat = new THREE.MeshStandardMaterial({
+        map: stoneTex.map,
+        bumpMap: stoneTex.bumpMap,
+        bumpScale: 0.14,
+        color: ringIdx === 0 ? 0x6b4f56 : ringIdx === 1 ? 0x7b5d64 : 0x8a6d74,
+        roughness: 0.78,
+        metalness: 0.18,
+        emissive: new THREE.Color(0x000000),
+        emissiveIntensity: 0,
+      });
+
+      const segCount = 12;
+      const midR = (innerR + outerR) * 0.5;
+      const radialThick = outerR - innerR - 0.12;
+      const arcChord = (2 * Math.PI * midR) / segCount - 0.16;
+      const blockGeo = new THREE.BoxGeometry(arcChord, 1.05, radialThick);
+      const segments: Array<{ mesh: THREE.Mesh; baseAngle: number }> = [];
+
+      for (let s = 0; s < segCount; s++) {
+        const a = (s / segCount) * Math.PI * 2;
+        const block = new THREE.Mesh(blockGeo, rMat);
+        block.position.set(Math.cos(a) * midR, -0.52, Math.sin(a) * midR);
+        block.rotation.y = -a + Math.PI * 0.5;
+        block.receiveShadow = true;
+        block.castShadow = true;
+        rGroup.add(block);
+        segments.push({ mesh: block, baseAngle: a });
+      }
+
+      group.add(rGroup);
+      chaosRings.push({ ringIndex: ringIdx, group: rGroup, segments, material: rMat });
+    }
+
+    // Dynamic glowing perimeter ring showing current safe platform radius!
+    chaosSafeRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.96, 1.02, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0xf97316,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    chaosSafeRing.rotation.x = -Math.PI * 0.5;
+    chaosSafeRing.position.set(cx, 0.08, cz);
+    chaosSafeRing.scale.setScalar(CHAOS_CASTLE_RING_RADII[0] * WORLD_SCALE);
+    group.add(chaosSafeRing);
+
+    const ccLight = new THREE.PointLight(0xf97316, 5.5, 28, 1.4);
+    ccLight.position.set(cx, 6.5, cz);
+    group.add(ccLight);
+  } else if (map.biome === 'illusion_temple') {
+    const midX = RELIC_PEDESTAL_POS.x * WORLD_SCALE;
+    const midZ = RELIC_PEDESTAL_POS.y * WORLD_SCALE;
+
+    // Luminous Center Divider Line + Territory Floor Tints (Blue West vs Red East)
+    const blueTint = new THREE.Mesh(
+      new THREE.PlaneGeometry(w3 * 0.48, h3 * 0.86),
+      new THREE.MeshBasicMaterial({
+        color: 0x0284c7,
+        transparent: true,
+        opacity: 0.14,
+        depthWrite: false,
+      })
+    );
+    blueTint.rotation.x = -Math.PI * 0.5;
+    blueTint.position.set(w3 * 0.25, 0.02, midZ);
+    group.add(blueTint);
+
+    const redTint = new THREE.Mesh(
+      new THREE.PlaneGeometry(w3 * 0.48, h3 * 0.86),
+      new THREE.MeshBasicMaterial({
+        color: 0xdc2626,
+        transparent: true,
+        opacity: 0.14,
+        depthWrite: false,
+      })
+    );
+    redTint.rotation.x = -Math.PI * 0.5;
+    redTint.position.set(w3 * 0.75, 0.02, midZ);
+    group.add(redTint);
+
+    const divider = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.42, h3 * 0.88),
+      new THREE.MeshBasicMaterial({
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.45,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    divider.rotation.x = -Math.PI * 0.5;
+    divider.position.set(midX, 0.03, midZ);
+    group.add(divider);
+
+    // Helper to build Blue & Red Faction Altars
+    const buildFactionAltar = (ax: number, az: number, hexColor: number) => {
+      const dais = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 3.3, 0.45, 8), stoneMat);
+      dais.position.set(ax, 0.22, az);
+      dais.receiveShadow = true;
+      group.add(dais);
+
+      const obelisk = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.95, 0),
+        new THREE.MeshStandardMaterial({
+          color: hexColor,
+          emissive: hexColor,
+          emissiveIntensity: 1.25,
+          roughness: 0.2,
+          metalness: 0.6,
+        })
+      );
+      obelisk.scale.set(0.85, 1.8, 0.85);
+      obelisk.position.set(ax, 2.35, az);
+      group.add(obelisk);
+      swayProps.push({ obj: obelisk, phase: ax, amp: 0.14 });
+
+      const rune = new THREE.Mesh(
+        new THREE.PlaneGeometry(7.2, 7.2),
+        new THREE.MeshBasicMaterial({
+          map: getRuneRingTexture(),
+          color: hexColor,
+          transparent: true,
+          opacity: 0.78,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      rune.rotation.x = -Math.PI * 0.5;
+      rune.position.set(ax, 0.06, az);
+      group.add(rune);
+      npcRunes.push(rune);
+
+      const light = new THREE.PointLight(hexColor, 5.2, 18, 1.5);
+      light.position.set(ax, 3.4, az);
+      group.add(light);
+    };
+
+    buildFactionAltar(BLUE_ALTAR_POS.x * WORLD_SCALE, BLUE_ALTAR_POS.y * WORLD_SCALE, 0x38bdf8);
+    buildFactionAltar(RED_ALTAR_POS.x * WORLD_SCALE, RED_ALTAR_POS.y * WORLD_SCALE, 0xf43f5e);
+
+    // Center Golden Relic Pedestal
+    const pedDais = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.5, 0.36, 8), trimGoldMat);
+    pedDais.position.set(midX, 0.18, midZ);
+    group.add(pedDais);
+
+    const pedRune = new THREE.Mesh(
+      new THREE.PlaneGeometry(6.0, 6.0),
+      new THREE.MeshBasicMaterial({
+        map: getRuneRingTexture(),
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    pedRune.rotation.x = -Math.PI * 0.5;
+    pedRune.position.set(midX, 0.05, midZ);
+    group.add(pedRune);
+    npcRunes.push(pedRune);
+
+    // Dynamic 3D Sacred Relic Mesh (follows pedestal / carrier / dropped spot!)
+    templeRelicGroup = new THREE.Group();
+    const relicCore = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.55, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 1.6,
+        metalness: 0.85,
+        roughness: 0.12,
+      })
+    );
+    const relicHalo = new THREE.Mesh(
+      new THREE.TorusGeometry(0.85, 0.055, 8, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const relicBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.45, 7.5, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.42,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    relicBeam.position.y = 3.2;
+    templeRelicGroup.add(relicCore, relicHalo, relicBeam);
+    templeRelicGroup.position.set(midX, 1.6, midZ);
+    group.add(templeRelicGroup);
+  }
+
   // 3. Atlans Dual-Layer Animated Water Caustics & Volumetric Sunbeam Shafts!
   let causticsLayer1: THREE.Mesh | undefined;
   let causticsLayer2: THREE.Mesh | undefined;
@@ -555,6 +859,9 @@ export function buildMapEnvironment(map: MapDef): MapEnvironment {
     flames,
     portals,
     npcRunes,
+    chaosRings,
+    chaosSafeRing,
+    templeRelicGroup,
     dispose: () => {
       group.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {

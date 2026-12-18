@@ -232,7 +232,9 @@ export type MapId =
   | 'losttower'
   | 'icarus'
   | 'blood_castle'
-  | 'devil_square';
+  | 'devil_square'
+  | 'chaos_castle'
+  | 'illusion_temple';
 
 export type BiomeType =
   | 'grass_fortress'
@@ -242,7 +244,9 @@ export type BiomeType =
   | 'lost_tower'
   | 'icarus_sky'
   | 'blood_castle'
-  | 'devil_square';
+  | 'devil_square'
+  | 'chaos_castle'
+  | 'illusion_temple';
 
 export interface PortalDef {
   id: string;
@@ -477,12 +481,89 @@ export interface Phase3ExtensionState {
   worldBossKillsTotal?: number;
 }
 
+export interface AiPartyMemberRecord {
+  id: string;
+  name: string;
+  classId: ClassId;
+  level: number;
+  roleTag?: string;
+}
+
+export type GuildQuestPeriod = 'daily' | 'weekly';
+export type GuildQuestKind = 'kill' | 'event' | 'donate' | 'arena';
+
+export interface GuildQuestRecord {
+  id: string;
+  period: GuildQuestPeriod;
+  kind: GuildQuestKind;
+  title: string;
+  description: string;
+  target: number;
+  progress: number;
+  claimed: boolean;
+  rewardContribution: number;
+  rewardGuildExp: number;
+  rewardZen: number;
+  rewardItemId?: string;
+  rewardItemQty?: number;
+}
+
+export interface GuildMemberRecord {
+  id: string;
+  name: string;
+  classId: ClassId;
+  level: number;
+  rank: '會長' | '副會長' | '戰團長' | '精銳成員';
+  status: string;
+  weeklyContribution: number;
+  isPlayer: boolean;
+  isSimulated: boolean;
+}
+
+export interface GuildState {
+  id: string;
+  name: string;
+  motto: string;
+  level: number;
+  exp: number;
+  contribution: number;
+  joinedAt: number;
+  isSimulated: boolean;
+  members: GuildMemberRecord[];
+  dailyQuestsDate: string;
+  weeklyQuestsKey: string;
+  quests: GuildQuestRecord[];
+}
+
+export interface PkSimState {
+  /** -2 = 聖光英雄, -1 = 正義守護, 0 = 良民白名, 1 = 警戒橘名, 2 = 紅名魔頭, 3+ = 深紅惡魔 */
+  pkScore: number;
+  simDuelCount: number;
+  washKillsProgress: number;
+}
+
+export type SimulatedChatChannel = 'world' | 'guild' | 'party' | 'event';
+
+export interface SimulatedChatMessage {
+  id: string;
+  channel: SimulatedChatChannel;
+  sender: string;
+  text: string;
+  timestamp: number;
+  isSimulated: boolean;
+}
+
 export interface Phase4ExtensionState {
-  aiPartyMembers: Array<{ id: string; name: string; classId: ClassId; level: number }>;
+  aiPartyMembers: AiPartyMemberRecord[];
+  guild?: GuildState | null;
   guildName?: string;
   guildContribution: number;
   chaosCastleWins: number;
+  chaosCastleBestRank?: number;
   illusionTempleWins: number;
+  illusionTempleGoalsTotal?: number;
+  pkSim: PkSimState;
+  chatLog?: SimulatedChatMessage[];
 }
 
 export interface GlowTierSpec {

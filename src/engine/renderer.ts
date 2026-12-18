@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { BLUE_ALTAR_POS, RED_ALTAR_POS } from '../systems/illusionTemple';
+import { getPkStageSpec } from '../systems/pkSim';
 import type { MapId } from '../types/game';
 import {
   applyBiomeLightingAndFog,
@@ -28,6 +30,7 @@ export class WorldRenderer {
   private readonly heroRig = new HeroRig();
   private readonly vfx = new VfxManager3D();
   private readonly monsterRigs = new Map<number, MonsterRig>();
+  private readonly simHeroRigs = new Map<string, HeroRig>();
   private readonly moveMarker: THREE.Mesh;
 
   private readonly raycaster = new THREE.Raycaster();
@@ -240,6 +243,176 @@ export class WorldRenderer {
       for (let i = 0; i < this.env.npcRunes.length; i++) {
         this.env.npcRunes[i].rotation.z = t * 0.9;
       }
+
+      // Phase 4 Chaos Castle 3D Collapsing Floor Rings Animation!
+      if (this.env.chaosRings && world.chaosCastle) {
+        const cc = world.chaosCastle;
+        const warnPulse = 0.5 + 0.5 * Math.sin(t * 14);
+        for (const ring of this.env.chaosRings) {
+          const st = cc.ringStates[ring.ringIndex];
+          const fall = cc.ringFallProgress[ring.ringIndex];
+          if (st === 'warning') {
+            ring.material.emissive.setHex(0xef4444);
+            ring.material.emissiveIntensity = 0.45 + warnPulse * 1.15;
+            ring.group.position.y = Math.sin(t * 32) * 0.04; // trembling before collapse!
+          } else if (st === 'collapsed') {
+            ring.material.emissive.setHex(0x991b1b);
+            ring.material.emissiveIntensity = Math.max(0, 0.7 * (1 - fall));
+            ring.group.visible = fall < 0.99;
+            ring.group.position.y = -fall * fall * 11.5;
+            for (let s = 0; s < ring.segments.length; s++) {
+              const seg = ring.segments[s];
+              seg.mesh.rotation.x = fall * (s % 2 === 0 ? 0.85 : -0.65);
+            }
+          } else {
+            ring.material.emissive.setHex(0x000000);
+            ring.material.emissiveIntensity = 0;
+            ring.group.position.y = 0;
+            ring.group.visible = true;
+          }
+        }
+        if (this.env.chaosSafeRing) {
+          this.env.chaosSafeRing.scale.setScalar(cc.safeRadius * WORLD_SCALE);
+          const safeMat = this.env.chaosSafeRing.material as THREE.MeshBasicMaterial;
+          if (cc.warningRingIndex !== null) {
+            safeMat.color.setHex(0xef4444);
+            safeMat.opacity = 0.55 + warnPulse * 0.45;
+          } else {
+            safeMat.color.setHex(0xf97316);
+            safeMat.opacity = 0.72;
+          }
+        }
+      }
+
+      // Phase 4 Illusion Temple 3D Sacred Relic Animation!
+      if (this.env.templeRelicGroup && world.illusionTemple) {
+        const relic = world.illusionTemple.relic;
+        this.env.templeRelicGroup.visible = relic.status !== 'respawning';
+        if (this.env.templeRelicGroup.visible) {
+          const yHover = relic.status === 'carried' ? 3.15 : 1.45 + Math.sin(t * 4) * 0.28;
+          this.env.templeRelicGroup.position.set(
+            relic.x * WORLD_SCALE,
+            yHover,
+            relic.y * WORLD_SCALE
+          );
+          this.env.templeRelicGroup.rotation.y = t * 2.2;
+        }
+      }
+    }
+
+    // 3.5. Sync & Animate Phase 4 3D Simulated Heroes (AI Party + Chaos Castle + Illusion Temple 3v3)
+    const activeSimIds = new Set<string>();
+    const syncSimActor = (opts: {
+      id: string;
+      classId: 'dk' | 'dw' | 'fe' | 'mg' | 'dl';
+      enhanceLevel: number;
+      hasWings: boolean;
+      teamRingColor?: string;
+      armorTint?: string;
+      x: number;
+      y: number;
+      yOffset?: number;
+      facing: number;
+      moving: boolean;
+      animPhase: number;
+      attackAnim: number;
+      hitFlash: number;
+    }) => {
+      activeSimIds.add(opts.id);
+      let rig = this.simHeroRigs.get(opts.id);
+      if (!rig) {
+        rig = new HeroRig();
+        this.simHeroRigs.set(opts.id, rig);
+        this.scene.add(rig.group);
+      }
+      rig.group.visible = true;
+      rig.syncSimulatedHero({
+        classId: opts.classId,
+        enhanceLevel: opts.enhanceLevel,
+        hasWings: opts.hasWings,
+        teamRingColor: opts.teamRingColor,
+        armorTint: opts.armorTint,
+      });
+      rig.group.position.set(opts.x * WORLD_SCALE, opts.yOffset ?? 0, opts.y * WORLD_SCALE);
+      rig.group.rotation.y = Math.PI * 0.5 - opts.facing;
+      rig.animate(
+        t,
+        opts.moving,
+        opts.animPhase,
+        opts.attackAnim,
+        opts.hitFlash,
+        false,
+        world.map.id === 'icarus'
+      );
+    };
+
+    // AI Party Teammates (in open world & PvE dungeons)
+    for (const mate of world.aiParty) {
+      syncSimActor({
+        id: `party_${mate.id}`,
+        classId: mate.classId,
+        enhanceLevel: mate.enhanceVisual,
+        hasWings: mate.hasWings,
+        teamRingColor: '#38bdf8',
+        x: mate.x,
+        y: mate.y,
+        facing: mate.facing,
+        moving: mate.moving,
+        animPhase: mate.animPhase,
+        attackAnim: mate.attackAnim,
+        hitFlash: mate.hitFlash,
+      });
+    }
+
+    // Chaos Castle FFA AI Fighters
+    if (world.chaosCastle) {
+      for (const ai of world.chaosCastle.aiFighters) {
+        if (!ai.alive && (!ai.eliminatedByFall || ai.fallDepth >= 13)) continue;
+        syncSimActor({
+          id: `cc_${ai.id}`,
+          classId: ai.classId,
+          enhanceLevel: 9,
+          hasWings: true,
+          teamRingColor: '#f97316',
+          x: ai.x,
+          y: ai.y,
+          yOffset: -ai.fallDepth,
+          facing: ai.facing,
+          moving: ai.moving,
+          animPhase: ai.animPhase,
+          attackAnim: ai.attackAnim,
+          hitFlash: ai.hitFlash,
+        });
+      }
+    }
+
+    // Illusion Temple 3v3 AI Fighters (2 Blue Allied AI + 3 Red Enemy AI)
+    if (world.illusionTemple) {
+      for (const f of world.illusionTemple.fighters) {
+        if (f.isPlayerControlled || !f.alive) continue;
+        syncSimActor({
+          id: `it_${f.id}`,
+          classId: f.classId,
+          enhanceLevel: 9,
+          hasWings: true,
+          teamRingColor: f.team === 'blue' ? '#38bdf8' : '#ef4444',
+          armorTint: f.team === 'blue' ? '#1d4ed8' : '#b91c1c',
+          x: f.x,
+          y: f.y,
+          facing: f.facing,
+          moving: f.moving,
+          animPhase: f.animPhase,
+          attackAnim: f.attackAnim,
+          hitFlash: f.hitFlash,
+        });
+      }
+    }
+
+    // Hide/cleanup inactive simulated hero rigs
+    for (const [id, rig] of this.simHeroRigs) {
+      if (!activeSimIds.has(id)) {
+        rig.group.visible = false;
+      }
     }
 
     // 4. Sync & Animate 3D Monsters (with viewport distance culling & stale rig cleanup!)
@@ -327,8 +500,9 @@ export class WorldRenderer {
     ctx.clearRect(0, 0, viewW, viewH);
     ctx.textAlign = 'center';
 
-    // 1. Player Nameplate + [+Enh] badge
+    // 1. Player Nameplate + [+Enh] badge + Simulated PK Nameplate Color!
     const p = world.player;
+    const pkStage = getPkStageSpec(world.phase4.pkSim.pkScore);
     const maxEnh = Math.max(
       p.equipment.armor?.enhanceLevel ?? 0,
       p.equipment.mainHand?.enhanceLevel ?? 0,
@@ -337,13 +511,108 @@ export class WorldRenderer {
     const pPos = this.projectToScreen(p.x * WORLD_SCALE, 2.55, p.y * WORLD_SCALE, viewW, viewH);
     if (pPos) {
       const badge = maxEnh >= 7 ? ` [+${maxEnh}]` : '';
-      const label = `${p.name} Lv.${p.level}${badge}`;
+      const pkTag = pkStage.score !== 0 ? `[${pkStage.shortTag}] ` : '';
+      const guildTag = world.phase4.guild ? `<${world.phase4.guild.name}> ` : '';
+      const label = `${pkTag}${guildTag}${p.name} Lv.${p.level}${badge}`;
       ctx.font = 'bold 11.5px system-ui, sans-serif';
       ctx.lineWidth = 3.2;
       ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
       ctx.strokeText(label, pPos.x, pPos.y);
-      ctx.fillStyle = maxEnh >= 10 ? '#fde047' : '#f8fafc';
+      ctx.fillStyle =
+        pkStage.score !== 0
+          ? pkStage.nameColor
+          : maxEnh >= 10
+            ? '#fde047'
+            : '#f8fafc';
       ctx.fillText(label, pPos.x, pPos.y);
+    }
+
+    // 1.5. Phase 4 AI Party Teammates Nameplates (Clearly marked as Local Simulated AI!)
+    for (const mate of world.aiParty) {
+      const pos = this.projectToScreen(mate.x * WORLD_SCALE, 2.55, mate.y * WORLD_SCALE, viewW, viewH);
+      if (!pos) continue;
+      ctx.font = 'bold 10.5px system-ui, sans-serif';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+      const lbl = `[AI隊友] ${mate.name}`;
+      ctx.strokeText(lbl, pos.x, pos.y);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillText(lbl, pos.x, pos.y);
+    }
+
+    // 1.6. Phase 4 Chaos Castle AI Fighters HP Bars & Labels
+    if (world.chaosCastle) {
+      for (const ai of world.chaosCastle.aiFighters) {
+        if (!ai.alive) continue;
+        const pos = this.projectToScreen(ai.x * WORLD_SCALE, 2.65, ai.y * WORLD_SCALE, viewW, viewH);
+        if (!pos) continue;
+        const ratio = Math.max(0, Math.min(1, ai.hp / ai.maxHp));
+        ctx.fillStyle = 'rgba(4, 6, 12, 0.86)';
+        ctx.fillRect(pos.x - 24, pos.y, 48, 5);
+        ctx.fillStyle = '#f97316';
+        ctx.fillRect(pos.x - 23, pos.y + 1, 46 * ratio, 3);
+        ctx.font = 'bold 10.5px system-ui, sans-serif';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+        ctx.strokeText(ai.name, pos.x, pos.y - 5);
+        ctx.fillStyle = '#fdba74';
+        ctx.fillText(ai.name, pos.x, pos.y - 5);
+      }
+    }
+
+    // 1.7. Phase 4 Illusion Temple 3v3 Fighters, Altars & Relic Labels
+    if (world.illusionTemple) {
+      const it = world.illusionTemple;
+      const drawAltarTag = (ax: number, ay: number, title: string, color: string) => {
+        const pos = this.projectToScreen(ax * WORLD_SCALE, 3.6, ay * WORLD_SCALE, viewW, viewH);
+        if (!pos) return;
+        ctx.font = 'bold 11.5px system-ui, sans-serif';
+        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+        ctx.strokeText(title, pos.x, pos.y);
+        ctx.fillStyle = color;
+        ctx.fillText(title, pos.x, pos.y);
+      };
+      drawAltarTag(BLUE_ALTAR_POS.x, BLUE_ALTAR_POS.y, `🛡️ 聖光藍方祭壇 (${it.blueScore}分)`, '#7dd3fc');
+      drawAltarTag(RED_ALTAR_POS.x, RED_ALTAR_POS.y, `🔥 暗影紅方祭壇 (${it.redScore}分)`, '#fda4af');
+
+      if (it.relic.status !== 'respawning') {
+        const rPos = this.projectToScreen(
+          it.relic.x * WORLD_SCALE,
+          it.relic.status === 'carried' ? 4.1 : 2.5,
+          it.relic.y * WORLD_SCALE,
+          viewW,
+          viewH
+        );
+        if (rPos) {
+          ctx.font = 'bold 12px system-ui, sans-serif';
+          ctx.lineWidth = 3.5;
+          ctx.strokeStyle = 'rgba(0,0,0,0.95)';
+          const rLbl = it.relic.status === 'carried' ? '👑 持有聖物中！' : '👑 黃金聖物（搶奪！）';
+          ctx.strokeText(rLbl, rPos.x, rPos.y);
+          ctx.fillStyle = '#fde047';
+          ctx.fillText(rLbl, rPos.x, rPos.y);
+        }
+      }
+
+      for (const f of it.fighters) {
+        if (f.isPlayerControlled || !f.alive) continue;
+        const pos = this.projectToScreen(f.x * WORLD_SCALE, 2.65, f.y * WORLD_SCALE, viewW, viewH);
+        if (!pos) continue;
+        const ratio = Math.max(0, Math.min(1, f.hp / f.maxHp));
+        ctx.fillStyle = 'rgba(4, 6, 12, 0.86)';
+        ctx.fillRect(pos.x - 24, pos.y, 48, 5);
+        ctx.fillStyle = f.team === 'blue' ? '#38bdf8' : '#ef4444';
+        ctx.fillRect(pos.x - 23, pos.y + 1, 46 * ratio, 3);
+        ctx.font = 'bold 10.5px system-ui, sans-serif';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+        const tag = f.team === 'blue' ? '[藍方AI] ' : '[紅方AI] ';
+        const lbl = `${tag}${f.name.replace(' [本機模擬]', '')}`;
+        ctx.strokeText(lbl, pos.x, pos.y - 5);
+        ctx.fillStyle = f.team === 'blue' ? '#bae6fd' : '#fecaca';
+        ctx.fillText(lbl, pos.x, pos.y - 5);
+      }
     }
 
     // 2. NPC Titles

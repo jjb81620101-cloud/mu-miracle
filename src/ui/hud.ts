@@ -1,12 +1,19 @@
 import { getClassDisplayName } from '../data/classes';
 import { getSkillDef } from '../data/skills';
 import type { GameWorld } from '../engine/world';
+import { getNextChaosCollapseInfo } from '../systems/chaosCastle';
 import { countClaimableDailyQuests } from '../systems/dailyQuests';
+import { countClaimableGuildQuests } from '../systems/guild';
 import {
   computeDevilSquareRankings,
   getBloodCastleStageObjectiveText,
 } from '../systems/instances';
 import { expRequiredForLevel, MAX_NORMAL_LEVEL } from '../systems/leveling';
+import {
+  formatSimulatedMarqueeLine,
+  getPkStageSpec,
+  SIMULATED_MARQUEE_MESSAGES,
+} from '../systems/pkSim';
 import { checkSkillRequirements } from '../systems/stats';
 import {
   formatCountdownMs,
@@ -14,16 +21,9 @@ import {
 } from '../systems/worldEvents';
 import type { ClassId } from '../types/game';
 import { renderMinimapCanvas } from './minimap';
-import { PanelManager, type EventsTabType, type ModalType } from './panels';
+import { PanelManager, type EventsTabType, type ModalType, type SocialTabType } from './panels';
 
-const SIMULATED_MARQUEE = [
-  '歡迎來到《MU奇蹟》第三期世界熱點！點擊上方「活動倒數面板」或「🌟活動」掌握黃金入侵、世界 BOSS 與副本！',
-  '黃金怪入侵定時於多地圖刷新黃金哥布林／泰坦／黃金龍／蜥蜴王，擊殺必掉昆頓寶盒 +1~+5！',
-  '世界 BOSS 冰霜巨魔／九頭蛇／魔王昆頓定時降臨，開啟昆頓寶盒必定獲得卓越裝備與高階寶石／羽毛！',
-  '經典血色城堡四段目標鏈重做：破城門 → 清怪 → 碎水晶雕像 → 交回大天使武器！',
-  '惡魔廣場限時多波次激戰登場！與【本機模擬】勇者比拚積分排名贏取昆頓寶盒！',
-  '每日任務（殺怪／清活動／收集）自動生成並於每日午夜自動重置，完成立即領獎！',
-];
+const SIMULATED_MARQUEE = SIMULATED_MARQUEE_MESSAGES.map(formatSimulatedMarqueeLine);
 
 export class GameHud {
   readonly panels: PanelManager;
@@ -53,6 +53,8 @@ export class GameHud {
   private autoBtnEl!: HTMLButtonElement;
   private statBadgeEl!: HTMLElement;
   private eventBadgeEl!: HTMLElement;
+  private socialBadgeEl!: HTMLElement;
+  private partyChipEl!: HTMLElement;
   private skillSlotEls: HTMLButtonElement[] = [];
   private skillBarEl!: HTMLElement;
 
@@ -95,6 +97,7 @@ export class GameHud {
             <span id="hud-class">劍士</span>
             <span class="mu-zen-txt" id="hud-zen">0 Zen</span>
           </div>
+          <div class="mu-hero-party-tag" id="hud-party-chip">🤝 單人 · 點👥組隊+64%EXP</div>
         </div>
         <div class="mu-top-right">
           <button class="mu-minimap-btn" id="hud-minimap-btn" title="展開小地圖">
@@ -104,8 +107,7 @@ export class GameHud {
           <div class="mu-fps-pill" id="hud-fps">60 FPS · 高</div>
         </div>
       </div>
-      <div class="mu-marquee">
-        <span class="mu-marquee-tag">【本機模擬】</span>
+      <div class="mu-marquee" id="hud-marquee-bar" role="button" title="點擊開啟本機模擬聊天與PK展示">
         <span id="hud-marquee-text">${SIMULATED_MARQUEE[0]}</span>
       </div>
       <div class="mu-event-countdown" id="hud-event-countdown" aria-label="活動倒數面板">
@@ -133,6 +135,7 @@ export class GameHud {
         <button class="mu-nav-btn" id="nav-enh">💎強化</button>
         <button class="mu-nav-btn chaos" id="nav-chaos">🔥合成</button>
         <button class="mu-nav-btn event" id="nav-events">🌟活動<span class="mu-badge-dot" id="hud-event-dot" style="display:none">!</span></button>
+        <button class="mu-nav-btn social" id="nav-social">👥社交<span class="mu-badge-dot" id="hud-social-dot" style="display:none">0</span></button>
         <button class="mu-nav-btn" id="nav-warp">🌀傳送</button>
         <button class="mu-nav-btn" id="nav-shop">🛒商店</button>
       </div>
@@ -177,6 +180,7 @@ export class GameHud {
     this.heroLvEl = topWrap.querySelector('#hud-lv')!;
     this.heroClassEl = topWrap.querySelector('#hud-class')!;
     this.heroZenEl = topWrap.querySelector('#hud-zen')!;
+    this.partyChipEl = topWrap.querySelector('#hud-party-chip')!;
     this.fpsPillEl = topWrap.querySelector('#hud-fps')!;
     this.mapTagEl = topWrap.querySelector('#hud-map-tag')!;
     this.marqueeTextEl = topWrap.querySelector('#hud-marquee-text')!;
@@ -199,6 +203,7 @@ export class GameHud {
     this.autoBtnEl = bottom.querySelector('#nav-auto')!;
     this.statBadgeEl = bottom.querySelector('#hud-stat-dot')!;
     this.eventBadgeEl = bottom.querySelector('#hud-event-dot')!;
+    this.socialBadgeEl = bottom.querySelector('#hud-social-dot')!;
     this.skillBarEl = bottom.querySelector('#hud-skill-bar')!;
 
     this.panels = new PanelManager(this.modalHost, this.world, {
@@ -209,6 +214,7 @@ export class GameHud {
 
     // Wire events
     topWrap.querySelector('#hud-hero-chip')!.addEventListener('click', () => this.toggleModal('character'));
+    topWrap.querySelector('#hud-marquee-bar')!.addEventListener('click', () => this.openSocialTab('pk_chat'));
     topWrap.querySelector('#hud-minimap-btn')!.addEventListener('click', () => this.toggleModal('minimap'));
     this.cdGoldenEl.addEventListener('click', () => this.openEventsTab('hotspots'));
     this.cdBossEl.addEventListener('click', () => this.openEventsTab('hotspots'));
@@ -219,6 +225,7 @@ export class GameHud {
     bottom.querySelector('#nav-enh')!.addEventListener('click', () => this.toggleModal('enhance'));
     bottom.querySelector('#nav-chaos')!.addEventListener('click', () => this.toggleModal('chaos_goblin'));
     bottom.querySelector('#nav-events')!.addEventListener('click', () => this.openEventsTab('hotspots'));
+    bottom.querySelector('#nav-social')!.addEventListener('click', () => this.openSocialTab('party'));
     bottom.querySelector('#nav-warp')!.addEventListener('click', () => this.toggleModal('teleport'));
     bottom.querySelector('#nav-shop')!.addEventListener('click', () => this.toggleModal('shop'));
     bottom.querySelector('#btn-auto-cfg')!.addEventListener('click', () => this.toggleModal('auto_config'));
@@ -261,10 +268,16 @@ export class GameHud {
     this.panels.open('events');
   }
 
+  openSocialTab(tab: SocialTabType): void {
+    this.panels.socialTab = tab;
+    this.panels.open('social');
+  }
+
   showAnnouncement(ann: WorldEventAnnouncement): void {
     this.announcementEl.style.display = 'block';
     this.announcementEl.className = `mu-announcement-banner ${ann.kind}`;
-    this.announcementEl.innerHTML = `<strong>${ann.title}</strong><span>${ann.body}</span>`;
+    const prefixedTitle = ann.title.includes('本機模擬') ? ann.title : `【本機模擬】${ann.title}`;
+    this.announcementEl.innerHTML = `<strong>${prefixedTitle}</strong><span>${ann.body}</span>`;
     this.announcementTimer = 5.5;
   }
 
@@ -314,11 +327,33 @@ export class GameHud {
     const p = this.world.player;
     const d = this.world.derived;
 
-    this.heroNameEl.textContent = p.name;
+    const pkStage = getPkStageSpec(this.world.phase4.pkSim.pkScore);
+    const pkPrefix = pkStage.score !== 0 ? `[${pkStage.shortTag}] ` : '';
+    this.heroNameEl.textContent = `${pkPrefix}${p.name}`;
+    this.heroNameEl.style.color = pkStage.nameColor;
     this.heroLvEl.textContent = `Lv.${p.level}`;
     this.heroClassEl.textContent = getClassDisplayName(p.classId, p.jobTier);
     this.heroZenEl.textContent = `${p.zen.toLocaleString()} Zen`;
     this.mapTagEl.textContent = this.world.map.name;
+
+    // AI Party & Guild micro-badge on Hero chip
+    const pBonus = this.world.getPartyExpBonus();
+    const guildTag = this.world.phase4.guild ? ` · 🏰${this.world.phase4.guild.name}` : '';
+    this.partyChipEl.textContent =
+      pBonus.partySize > 1
+        ? `🤝 ${pBonus.partySize}人AI隊(${pBonus.distinctClassCount}職 +${pBonus.totalBonusPct}%EXP)${guildTag}`
+        : `🤝 單人${guildTag || ' · 社交組隊+64%EXP'}`;
+
+    const guildClaimable = countClaimableGuildQuests(this.world.phase4);
+    if (guildClaimable > 0) {
+      this.socialBadgeEl.style.display = 'flex';
+      this.socialBadgeEl.textContent = String(guildClaimable);
+    } else if (pBonus.partySize > 1) {
+      this.socialBadgeEl.style.display = 'flex';
+      this.socialBadgeEl.textContent = String(pBonus.partySize);
+    } else {
+      this.socialBadgeEl.style.display = 'none';
+    }
 
     const qTierLabel =
       this.world.quality.getProfile().tier === 'high'
@@ -477,6 +512,62 @@ export class GameHud {
         `;
         this.instanceBannerEl.querySelector('#btn-ds-settle')?.addEventListener('click', () => {
           this.world.finishDevilSquareNow();
+        });
+      }
+    } else if (this.world.chaosCastle && !this.world.chaosCastle.settled) {
+      const cc = this.world.chaosCastle;
+      const timeTxt = formatCountdownMs(cc.timeRemainingSec * 1000);
+      const aliveAi = cc.aiFighters.filter((a) => a.alive).length;
+      const aliveMobs = this.world.monsters.filter((m) => m.alive).length;
+      const info = getNextChaosCollapseInfo(cc);
+      const key = `cc:${aliveAi}:${aliveMobs}:${cc.collapseStage}:${info.phase}:${Math.ceil(info.secondsLeft)}:${timeTxt}`;
+      if (key !== this.lastInstanceBannerKey) {
+        this.lastInstanceBannerKey = key;
+        this.instanceBannerEl.style.display = 'flex';
+        this.instanceBannerEl.innerHTML = `
+          <div class="mu-inst-info">
+            <div class="mu-inst-title">💀 混沌城堡 (本機模擬) · ⏱ ${timeTxt} · 剩餘對手 ${aliveAi + aliveMobs}</div>
+            <div class="mu-inst-step" style="color:${info.phase === 'warning' ? '#fca5a5' : '#fde047'}">
+              ${info.phase === 'warning' ? '⚠️ ' : '🧱 '}${info.ringLabel} (${Math.ceil(info.secondsLeft)}s)
+            </div>
+            <div class="mu-inst-detail">安全半徑 ${cc.safeRadius} ｜ 崩落 ${cc.collapseStage}/3 圈 ｜ 擊殺 ${cc.playerKills}</div>
+          </div>
+          <div class="mu-inst-actions">
+            <button class="mu-btn sm secondary" id="btn-cc-exit">結算離開</button>
+          </div>
+        `;
+        this.instanceBannerEl.querySelector('#btn-cc-exit')?.addEventListener('click', () => {
+          this.world.exitInstance();
+        });
+      }
+    } else if (this.world.illusionTemple && !this.world.illusionTemple.settled) {
+      const it = this.world.illusionTemple;
+      const timeTxt = formatCountdownMs(it.timeRemainingSec * 1000);
+      const relicDesc =
+        it.relic.status === 'carried'
+          ? it.relic.carrierId === 'blue_player'
+            ? '👑 你正持有聖物！快護送回左側藍方祭壇得分！'
+            : it.relic.carrierTeam === 'blue'
+              ? '🛡️ 聖光藍方隊友正運送聖物中！請掩護！'
+              : '⚠️ 暗影紅方奪走聖物！快攔截奪回！'
+          : it.relic.status === 'respawning'
+            ? '✨ 聖物即將重新降臨中央祭壇...'
+            : '👑 黃金聖物待搶奪！衝往中央奪取！';
+      const key = `it:${it.blueScore}:${it.redScore}:${it.relic.status}:${it.relic.carrierId ?? ''}:${timeTxt}`;
+      if (key !== this.lastInstanceBannerKey) {
+        this.lastInstanceBannerKey = key;
+        this.instanceBannerEl.style.display = 'flex';
+        this.instanceBannerEl.innerHTML = `
+          <div class="mu-inst-info">
+            <div class="mu-inst-title">🏛️ 幻影寺院 3v3 (本機模擬) · 藍 ${it.blueScore} : ${it.redScore} 紅 · ⏱ ${timeTxt}</div>
+            <div class="mu-inst-step">${relicDesc}</div>
+          </div>
+          <div class="mu-inst-actions">
+            <button class="mu-btn sm" id="btn-it-settle">結算離開</button>
+          </div>
+        `;
+        this.instanceBannerEl.querySelector('#btn-it-settle')?.addEventListener('click', () => {
+          this.world.finishIllusionTempleNow();
         });
       }
     } else if (this.lastInstanceBannerKey !== '') {

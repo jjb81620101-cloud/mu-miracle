@@ -2,7 +2,9 @@ import { CLASSES } from '../data/classes';
 import { MAPS } from '../data/maps';
 import type {
   ClassId,
+  MapId,
   Phase3ExtensionState,
+  Phase4ExtensionState,
   PlayerSaveData,
   SaveEnvelope,
 } from '../types/game';
@@ -113,10 +115,37 @@ export function createNewPlayer(classId: ClassId = 'dk', name?: string): PlayerS
   return player;
 }
 
+export function isEphemeralInstanceMap(mapId: MapId | string): boolean {
+  return (
+    mapId === 'blood_castle' ||
+    mapId === 'devil_square' ||
+    mapId === 'chaos_castle' ||
+    mapId === 'illusion_temple'
+  );
+}
+
+export function createDefaultPhase4State(): Phase4ExtensionState {
+  return {
+    aiPartyMembers: [],
+    guild: null,
+    guildContribution: 0,
+    chaosCastleWins: 0,
+    illusionTempleWins: 0,
+    illusionTempleGoalsTotal: 0,
+    pkSim: {
+      pkScore: 0,
+      simDuelCount: 0,
+      washKillsProgress: 0,
+    },
+    chatLog: [],
+  };
+}
+
 export function createSaveEnvelope(
   player: PlayerSaveData,
   now: number = Date.now(),
-  phase3State?: Phase3ExtensionState
+  phase3State?: Phase3ExtensionState,
+  phase4State?: Phase4ExtensionState
 ): SaveEnvelope {
   const ownedPets = Array.from(
     new Set([
@@ -126,16 +155,16 @@ export function createSaveEnvelope(
         .map((i) => i.templateId),
     ])
   );
-  // Never persist player coordinates inside ephemeral dungeon instances
-  const safePlayer: PlayerSaveData =
-    player.mapId === 'blood_castle' || player.mapId === 'devil_square'
-      ? {
-          ...player,
-          mapId: 'lorencia',
-          x: MAPS.lorencia.spawnX,
-          y: MAPS.lorencia.spawnY,
-        }
-      : player;
+  // Never persist player coordinates inside ephemeral dungeon/arena instances
+  const safePlayer: PlayerSaveData = isEphemeralInstanceMap(player.mapId)
+    ? {
+        ...player,
+        mapId: 'lorencia',
+        x: MAPS.lorencia.spawnX,
+        y: MAPS.lorencia.spawnY,
+      }
+    : player;
+  const p4 = phase4State ?? createDefaultPhase4State();
   return {
     version: SAVE_SCHEMA_VERSION,
     savedAt: now,
@@ -153,10 +182,9 @@ export function createSaveEnvelope(
         devilSquareBestScore: 0,
       },
       phase4: {
-        aiPartyMembers: [],
-        guildContribution: 0,
-        chaosCastleWins: 0,
-        illusionTempleWins: 0,
+        ...p4,
+        guildName: p4.guild?.name ?? p4.guildName,
+        guildContribution: p4.guild?.contribution ?? p4.guildContribution ?? 0,
       },
     },
   };
@@ -174,7 +202,7 @@ export function deserializeSave(raw: string | null): SaveEnvelope | null {
     if (typeof parsed.version !== 'number' || !parsed.player) return null;
     const p = parsed.player;
     if (!p.classId || !CLASSES[p.classId]) return null;
-    if (!p.mapId || !MAPS[p.mapId] || p.mapId === 'blood_castle' || p.mapId === 'devil_square') {
+    if (!p.mapId || !MAPS[p.mapId] || isEphemeralInstanceMap(p.mapId)) {
       p.mapId = 'lorencia';
       p.x = MAPS.lorencia.spawnX;
       p.y = MAPS.lorencia.spawnY;
@@ -241,6 +269,7 @@ export class ThrottledSaveManager {
   private readonly key: string;
   private readonly throttleMs: number;
   private phase3Provider?: () => Phase3ExtensionState;
+  private phase4Provider?: () => Phase4ExtensionState;
 
   constructor(
     storage: StorageLike,
@@ -255,6 +284,10 @@ export class ThrottledSaveManager {
 
   setPhase3Provider(provider: () => Phase3ExtensionState): void {
     this.phase3Provider = provider;
+  }
+
+  setPhase4Provider(provider: () => Phase4ExtensionState): void {
+    this.phase4Provider = provider;
   }
 
   markDirty(): void {
@@ -277,7 +310,12 @@ export class ThrottledSaveManager {
 
   flushNow(player: PlayerSaveData, now: number = Date.now()): boolean {
     try {
-      const envelope = createSaveEnvelope(player, now, this.phase3Provider?.());
+      const envelope = createSaveEnvelope(
+        player,
+        now,
+        this.phase3Provider?.(),
+        this.phase4Provider?.()
+      );
       this.storage.setItem(this.key, serializeSave(envelope));
       this.dirty = false;
       this.lastSavedAt = now;
