@@ -1,0 +1,359 @@
+import { describe, expect, it } from 'vitest';
+import { GameWorld } from '../src/engine/world';
+import {
+  canAcceptAutoPickup,
+  classifyGroundDrop,
+  computeItemSellValue,
+  createDefaultAutoSettings,
+  normalizeAutoSettings,
+  runAutoSellInventorySweep,
+  shouldAutoPickupDrop,
+  shouldAutoSellItem,
+} from '../src/systems/autoLoot';
+import { createItemInstance, getMaxInventorySlots } from '../src/systems/loot';
+import {
+  createNewPlayer,
+  createSaveEnvelope,
+  deserializeSave,
+  serializeSave,
+  ThrottledSaveManager,
+  type StorageLike,
+} from '../src/systems/save';
+
+class MemoryStorage implements StorageLike {
+  private map = new Map<string, string>();
+  getItem(key: string): string | null {
+    return this.map.get(key) ?? null;
+  }
+  setItem(key: string, value: string): void {
+    this.map.set(key, value);
+  }
+  removeItem(key: string): void {
+    this.map.delete(key);
+  }
+}
+
+describe('Auto-Pickup Filtering, Auto-Sell Rules, Safety Protection & Persistence', () => {
+  it('classifies and filters all 7 Auto-Pickup categories plus master toggle', () => {
+    const settings = createDefaultAutoSettings();
+
+    const zenDrop = { zen: 500 };
+    const blessDrop = { item: createItemInstance('jewel_bless') };
+    const featherDrop = { item: createItemInstance('mat_loch_feather') };
+    const boxDrop = { item: createItemInstance('box_kundun_3') };
+    const tokenDrop = { item: createItemInstance('token_job2') };
+    const ticketDrop = { item: createItemInstance('ticket_blood_castle') };
+    const bookDrop = { item: createItemInstance('book_twisting_slash') };
+    const normalDrop = { item: createItemInstance('dk_set_1_helm') };
+    const excDrop = {
+      item: createItemInstance('wpn_dk_2', { excellentAffixes: ['exc_rate_10'] }),
+    };
+    const luckDrop = { item: createItemInstance('dk_set_2_armor', { hasLuck: true }) };
+    const optDrop = { item: createItemInstance('dk_set_2_boots', { optionLevel: 8 }) };
+    const potDrop = { item: createItemInstance('pot_hp_small', { quantity: 2 }) };
+
+    expect(classifyGroundDrop(zenDrop)).toBe('zen');
+    expect(classifyGroundDrop(blessDrop)).toBe('materials');
+    expect(classifyGroundDrop(featherDrop)).toBe('materials');
+    expect(classifyGroundDrop(boxDrop)).toBe('materials');
+    expect(classifyGroundDrop(tokenDrop)).toBe('materials');
+    expect(classifyGroundDrop(ticketDrop)).toBe('materials');
+    expect(classifyGroundDrop(bookDrop)).toBe('skillbooks');
+    expect(classifyGroundDrop(normalDrop)).toBe('normalEquip');
+    expect(classifyGroundDrop(excDrop)).toBe('excellentEquip');
+    expect(classifyGroundDrop(luckDrop)).toBe('luckOptionEquip');
+    expect(classifyGroundDrop(optDrop)).toBe('luckOptionEquip');
+    expect(classifyGroundDrop(potDrop)).toBe('potions');
+
+    // Default: all categories enabled
+    for (const d of [
+      zenDrop,
+      blessDrop,
+      featherDrop,
+      boxDrop,
+      tokenDrop,
+      ticketDrop,
+      bookDrop,
+      normalDrop,
+      excDrop,
+      luckDrop,
+      optDrop,
+      potDrop,
+    ]) {
+      expect(shouldAutoPickupDrop(d, settings)).toBe(true);
+    }
+
+    // Disable normalEquip and potions only
+    settings.lootFilter.normalEquip = false;
+    settings.lootFilter.potions = false;
+    expect(shouldAutoPickupDrop(normalDrop, settings)).toBe(false);
+    expect(shouldAutoPickupDrop(potDrop, settings)).toBe(false);
+    expect(shouldAutoPickupDrop(excDrop, settings)).toBe(true);
+    expect(shouldAutoPickupDrop(luckDrop, settings)).toBe(true);
+    expect(shouldAutoPickupDrop(blessDrop, settings)).toBe(true);
+    expect(shouldAutoPickupDrop(bookDrop, settings)).toBe(true);
+    expect(shouldAutoPickupDrop(zenDrop, settings)).toBe(true);
+
+    // Master switch OFF disables all auto-pickup
+    settings.autoLoot = false;
+    expect(shouldAutoPickupDrop(zenDrop, settings)).toBe(false);
+    expect(shouldAutoPickupDrop(blessDrop, settings)).toBe(false);
+    expect(shouldAutoPickupDrop(excDrop, settings)).toBe(false);
+  });
+
+  it('enforces strict Auto-Sell safety protection on rare, excellent, and non-equipment items', () => {
+    const config = {
+      enabled: true,
+      mode: 'on_pickup' as const,
+      bagThresholdPct: 0.8,
+      sellNormalWhite: true,
+      sellLowTierEquip: true,
+      maxSellTier: 5,
+      sellNoLuckNoOptOnly: false,
+      protectRareItems: true,
+    };
+
+    // Must NEVER auto-sell any of these protected items!
+    const protectedItems = [
+      createItemInstance('wpn_dk_1', { excellentAffixes: ['exc_rate_10'] }), // Excellent weapon
+      createItemInstance('dk_set_1_armor', { excellentAffixes: ['hp_pct_4', 'dmg_dec_4'] }), // Excellent armor
+      createItemInstance('jewel_bless'),
+      createItemInstance('jewel_soul'),
+      createItemInstance('jewel_life'),
+      createItemInstance('jewel_chaos'),
+      createItemInstance('jewel_creation'),
+      createItemInstance('mat_loch_feather'),
+      createItemInstance('mat_condor_feather'),
+      createItemInstance('book_twisting_slash'),
+      createItemInstance('box_kundun_1'),
+      createItemInstance('box_kundun_5'),
+      createItemInstance('ticket_blood_castle'),
+      createItemInstance('ticket_devil_square'),
+      createItemInstance('token_job2'),
+      createItemInstance('token_job3'),
+      createItemInstance('wing_gen1_starter'),
+      createItemInstance('pet_angel'),
+      createItemInstance('wpn_chaos_axe'),
+      createItemInstance('pot_hp_small', { quantity: 10 }),
+      createItemInstance('dk_set_7_armor'), // High-tier (tier 7 >= 6)
+      createItemInstance('wpn_dk_1', { enhanceLevel: 7 }), // High-enhanced (+7)
+    ];
+
+    for (const item of protectedItems) {
+      expect(shouldAutoSellItem(item, config)).toBe(false);
+    }
+
+    // Plain low-tier white gear SHOULD be auto-sold
+    const whiteHelm = createItemInstance('dk_set_1_helm');
+    expect(shouldAutoSellItem(whiteHelm, config)).toBe(true);
+
+    // When sellNoLuckNoOptOnly is enabled, Luck / +Opt low-tier gear is kept
+    const luckArmor = createItemInstance('dk_set_2_armor', { hasLuck: true });
+    const optBoots = createItemInstance('dk_set_2_boots', { optionLevel: 4 });
+    expect(shouldAutoSellItem(luckArmor, config)).toBe(true);
+    expect(shouldAutoSellItem(optBoots, config)).toBe(true);
+
+    const strictConfig = { ...config, sellNoLuckNoOptOnly: true };
+    expect(shouldAutoSellItem(luckArmor, strictConfig)).toBe(false);
+    expect(shouldAutoSellItem(optBoots, strictConfig)).toBe(false);
+    expect(shouldAutoSellItem(whiteHelm, strictConfig)).toBe(true);
+
+    // Tier threshold works when sellNormalWhite is false and sellLowTierEquip is true
+    const tierOnlyConfig = {
+      ...config,
+      sellNormalWhite: false,
+      sellLowTierEquip: true,
+      maxSellTier: 2,
+      sellNoLuckNoOptOnly: true,
+    };
+    expect(shouldAutoSellItem(createItemInstance('dk_set_2_helm'), tierOnlyConfig)).toBe(true);
+    expect(shouldAutoSellItem(createItemInstance('dk_set_3_helm'), tierOnlyConfig)).toBe(false);
+  });
+
+  it('auto-picks and auto-sells eligible white gear on_pickup in GameWorld while keeping protected drops', () => {
+    const player = createNewPlayer('dk', '自動拾取測試');
+    player.x = 900;
+    player.y = 900;
+    player.autoSettings.autoLoot = true;
+    player.autoSettings.lootFilter.potions = false; // Ignore potions
+    player.autoSettings.autoSell.enabled = true;
+    player.autoSettings.autoSell.mode = 'on_pickup';
+    player.autoSettings.autoSell.sellNormalWhite = true;
+    player.autoSettings.autoSell.protectRareItems = true;
+
+    const world = new GameWorld(player);
+    const startZen = player.zen;
+    const startInvLen = player.inventory.length;
+
+    const whiteSword = createItemInstance('wpn_dk_1');
+    const expectedSellZen = computeItemSellValue(whiteSword);
+    const excArmor = createItemInstance('dk_set_2_armor', {
+      excellentAffixes: ['hp_pct_4'],
+    });
+    const pot = createItemInstance('pot_hp_small', { quantity: 1 });
+
+    // Place 3 drops within auto-pickup radius (88px)
+    world.drops.push(
+      {
+        id: 101,
+        x: player.x + 25,
+        y: player.y,
+        item: whiteSword,
+        beamColor: '#94a3b8',
+        beamStrength: 0.7,
+        label: '短劍',
+        age: 0,
+        maxAge: 30,
+      },
+      {
+        id: 102,
+        x: player.x - 25,
+        y: player.y,
+        item: excArmor,
+        beamColor: '#22c55e',
+        beamStrength: 2.2,
+        label: '卓越 青銅鎧甲',
+        age: 0,
+        maxAge: 30,
+      },
+      {
+        id: 103,
+        x: player.x,
+        y: player.y + 25,
+        item: pot,
+        beamColor: '#ef4444',
+        beamStrength: 0,
+        label: '小型治療藥水',
+        age: 0,
+        maxAge: 30,
+      }
+    );
+
+    world.update(0.016);
+
+    // 1. White sword was auto-picked & immediately auto-sold for Zen (NOT added to bag)
+    expect(player.zen).toBe(startZen + expectedSellZen);
+    expect(world.autoSoldCount).toBe(1);
+    expect(world.autoSoldZen).toBe(expectedSellZen);
+
+    // 2. Excellent armor was auto-picked and safely KEPT in inventory
+    expect(player.inventory.length).toBe(startInvLen + 1);
+    expect(player.inventory.some((i) => i.uid === excArmor.uid)).toBe(true);
+
+    // 3. Potion was filtered out and remains on the ground
+    expect(world.drops.length).toBe(1);
+    expect(world.drops[0].item?.uid).toBe(pot.uid);
+  });
+
+  it('triggers batch auto-sell sweep when bag hits bag_threshold and prevents full-bag stall', () => {
+    const player = createNewPlayer('dw', '門檻測試');
+    player.inventory = [];
+    const maxSlots = getMaxInventorySlots(player.storagePagesUnlocked); // 24
+
+    // Fill 18 slots with white helms and 1 slot with a protected Jewel of Bless (19/24 = 79.1%)
+    for (let i = 0; i < 18; i++) {
+      player.inventory.push(createItemInstance('dw_set_1_helm'));
+    }
+    const jewel = createItemInstance('jewel_bless', { quantity: 3 });
+    player.inventory.push(jewel);
+
+    player.autoSettings.autoLoot = true;
+    player.autoSettings.autoSell.enabled = true;
+    player.autoSettings.autoSell.mode = 'bag_threshold';
+    player.autoSettings.autoSell.bagThresholdPct = 0.8; // 20/24 = 83.3% >= 80%
+    player.autoSettings.autoSell.sellNormalWhite = true;
+
+    const world = new GameWorld(player);
+    const startZen = player.zen;
+
+    // Drop 1 more white helm right next to player -> pushing bag to 20/24 (>=80%) -> triggers sweep!
+    const extraHelm = createItemInstance('dw_set_1_boots');
+    world.drops.push({
+      id: 201,
+      x: player.x + 15,
+      y: player.y,
+      item: extraHelm,
+      beamColor: '#94a3b8',
+      beamStrength: 0.7,
+      label: '革布戰靴',
+      age: 0,
+      maxAge: 30,
+    });
+
+    world.update(0.016);
+
+    // All 19 white items should have been swept into Zen; only Jewel of Bless remains!
+    expect(player.inventory.length).toBe(1);
+    expect(player.inventory[0].templateId).toBe('jewel_bless');
+    expect(player.zen).toBeGreaterThan(startZen);
+    expect(world.autoSoldCount).toBe(19);
+
+    // Anti-stuck check: when bag is full of protected items and autoSell is OFF, canAcceptAutoPickup returns false for non-stackable gear
+    player.inventory = [];
+    for (let i = 0; i < maxSlots; i++) {
+      player.inventory.push(createItemInstance('wpn_dw_1', { excellentAffixes: ['exc_rate_10'] }));
+    }
+    player.autoSettings.autoSell.enabled = false;
+    expect(canAcceptAutoPickup(player, { item: createItemInstance('dw_set_1_helm') })).toBe(false);
+    expect(canAcceptAutoPickup(player, { zen: 100 })).toBe(true);
+
+    // Direct sweep helper respects disabled flag
+    const noop = runAutoSellInventorySweep(player, player.autoSettings.autoSell);
+    expect(noop.soldCount).toBe(0);
+  });
+
+  it('persists custom Auto-Pickup and Auto-Sell rules across LocalStorage reload and migrates legacy saves', () => {
+    const storage = new MemoryStorage();
+    const mgr = new ThrottledSaveManager(storage, 'mu_test_autoloot', 1000);
+    const player = createNewPlayer('fe', '設定持久化測試');
+
+    player.autoSettings.autoLoot = true;
+    player.autoSettings.lootFilter.normalEquip = false;
+    player.autoSettings.lootFilter.potions = false;
+    player.autoSettings.lootFilter.excellentEquip = true;
+    player.autoSettings.autoSell.enabled = true;
+    player.autoSettings.autoSell.mode = 'bag_threshold';
+    player.autoSettings.autoSell.bagThresholdPct = 0.85;
+    player.autoSettings.autoSell.sellNormalWhite = true;
+    player.autoSettings.autoSell.sellLowTierEquip = true;
+    player.autoSettings.autoSell.maxSellTier = 3;
+    player.autoSettings.autoSell.sellNoLuckNoOptOnly = false;
+    player.autoSettings.autoSell.protectRareItems = true;
+
+    expect(mgr.flushNow(player, 2000)).toBe(true);
+    const loaded = mgr.load();
+    expect(loaded).not.toBeNull();
+    expect(loaded!.player.autoSettings).toEqual(player.autoSettings);
+
+    // Legacy save payload missing lootFilter & autoSell
+    const legacyEnvelope = createSaveEnvelope(createNewPlayer('dk'), 3000);
+    const rawObj = JSON.parse(serializeSave(legacyEnvelope));
+    delete rawObj.player.autoSettings.lootFilter;
+    delete rawObj.player.autoSettings.autoSell;
+
+    const migrated = deserializeSave(JSON.stringify(rawObj));
+    expect(migrated).not.toBeNull();
+    expect(migrated!.player.autoSettings.lootFilter.zen).toBe(true);
+    expect(migrated!.player.autoSettings.lootFilter.materials).toBe(true);
+    expect(migrated!.player.autoSettings.autoSell.enabled).toBe(false);
+    expect(migrated!.player.autoSettings.autoSell.protectRareItems).toBe(true);
+
+    // Clamping invalid numeric ranges
+    const clamped = normalizeAutoSettings({
+      hpThreshold: 5,
+      autoSell: {
+        enabled: true,
+        mode: 'bag_threshold',
+        bagThresholdPct: 0.1,
+        sellNormalWhite: true,
+        sellLowTierEquip: true,
+        maxSellTier: 99,
+        sellNoLuckNoOptOnly: true,
+        protectRareItems: true,
+      },
+    });
+    expect(clamped.hpThreshold).toBe(0.9);
+    expect(clamped.autoSell.bagThresholdPct).toBe(0.5);
+    expect(clamped.autoSell.maxSellTier).toBe(5);
+  });
+});

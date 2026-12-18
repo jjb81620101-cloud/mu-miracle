@@ -14,6 +14,10 @@ import {
   AI_PARTY_ROSTER,
   MAX_AI_TEAMMATES,
 } from '../systems/aiParty';
+import {
+  computeItemSellValue,
+  shouldAutoSellItem,
+} from '../systems/autoLoot';
 import { executeChaosRecipe, previewChaosRecipe } from '../systems/chaosMachine';
 import {
   acceptClassChangeQuest,
@@ -119,6 +123,7 @@ export type EventsTabType =
   | 'chaos_castle'
   | 'illusion_temple';
 export type SocialTabType = 'party' | 'guild' | 'pk_chat';
+export type AutoConfigTabType = 'loot_sell' | 'potions';
 
 const SLOT_LABELS: Array<{ slot: EquipSlot; label: string }> = [
   { slot: 'mainHand', label: '主武器' },
@@ -149,6 +154,7 @@ export class PanelManager {
   chaosTab: ChaosTabType = 'wings';
   eventsTab: EventsTabType = 'hotspots';
   socialTab: SocialTabType = 'party';
+  autoConfigTab: AutoConfigTabType = 'loot_sell';
   chatChannel: SimulatedChatChannel = 'world';
   instanceResult: InstanceRewardSummary | null = null;
   lastKundunReveal: string | null = null;
@@ -210,7 +216,7 @@ export class PanelManager {
       shop: '🛒 城鎮商店與裝備修理',
       minimap: `🗺️ ${this.world.map.name} 全景小地圖（點擊尋路）`,
       priestess: '✨ 冰風谷祭司賽維娜 · 轉職聖殿',
-      auto_config: '⚙️ 掛機與自動喝藥設定',
+      auto_config: '⚙️ 掛機拾取・自動賣出設定',
     };
 
     const backdrop = document.createElement('div');
@@ -540,8 +546,13 @@ export class PanelManager {
     bagSec.innerHTML = `
       <div class="mu-section-title">
         <span>背包與擴充倉庫（${p.inventory.length}/${maxSlots}）</span>
+        <button class="mu-btn sm secondary" id="btn-bag-auto-cfg">⚙ 拾取／賣出設定</button>
       </div>
     `;
+    bagSec.querySelector('#btn-bag-auto-cfg')?.addEventListener('click', () => {
+      this.autoConfigTab = 'loot_sell';
+      this.open('auto_config');
+    });
 
     const tabRow = document.createElement('div');
     tabRow.className = 'mu-bag-tabs';
@@ -794,15 +805,7 @@ export class PanelManager {
     }
 
     if (!equippedSlot && tpl.category !== 'quest') {
-      const sellValue = Math.max(
-        20,
-        Math.round(
-          tpl.buyPrice *
-            0.35 *
-            (1 + item.enhanceLevel * 0.2 + item.excellentAffixes.length * 0.5) *
-            item.quantity
-        )
-      );
+      const sellValue = computeItemSellValue(item);
       const sellBtn = document.createElement('button');
       sellBtn.className = 'mu-btn sm danger';
       sellBtn.textContent = `販售 (+${sellValue.toLocaleString()} Zen)`;
@@ -2533,12 +2536,345 @@ export class PanelManager {
   }
 
   private renderAutoConfig(body: HTMLElement): void {
-    const auto = this.world.player.autoSettings;
+    const p = this.world.player;
+    const auto = p.autoSettings;
+    const filter = auto.lootFilter;
+    const sell = auto.autoSell;
+    const maxSlots = getMaxInventorySlots(p.storagePagesUnlocked);
+
+    // Top Tabs
+    const tabBar = document.createElement('div');
+    tabBar.className = 'mu-auto-tabs';
+    const tabLoot = document.createElement('button');
+    tabLoot.id = 'tab-auto-loot-sell';
+    tabLoot.className = `mu-btn sm ${this.autoConfigTab === 'loot_sell' ? '' : 'secondary'}`;
+    tabLoot.textContent = '💰 拾取／自動賣出';
+    tabLoot.addEventListener('click', () => {
+      this.autoConfigTab = 'loot_sell';
+      this.render();
+    });
+
+    const tabPot = document.createElement('button');
+    tabPot.id = 'tab-auto-potions';
+    tabPot.className = `mu-btn sm ${this.autoConfigTab === 'potions' ? '' : 'secondary'}`;
+    tabPot.textContent = '⚡ 喝藥與掛機輔助';
+    tabPot.addEventListener('click', () => {
+      this.autoConfigTab = 'potions';
+      this.render();
+    });
+
+    tabBar.append(tabLoot, tabPot);
+    body.append(tabBar);
+
+    if (this.autoConfigTab === 'loot_sell') {
+      // ==================== 1. AUTO-PICKUP SECTION ====================
+      const lootSec = document.createElement('div');
+      lootSec.className = 'mu-section';
+      lootSec.innerHTML = `
+        <div class="mu-section-title">
+          <span>🎒 自動拾取設定 (Auto-Pickup)</span>
+          <div style="display:flex;gap:4px">
+            <button class="mu-btn sm secondary" id="btn-loot-all">全選</button>
+            <button class="mu-btn sm secondary" id="btn-loot-rare">僅撿稀有</button>
+          </div>
+        </div>
+        <label class="mu-toggle-row master">
+          <div>
+            <strong>啟用自動拾取</strong>
+            <div class="mu-list-sub">掛機中自動靠近並撿取符合下方勾選類別的地面戰利品</div>
+          </div>
+          <input id="cfg-autoloot" type="checkbox" ${auto.autoLoot ? 'checked' : ''} />
+        </label>
+        <div class="mu-loot-list ${auto.autoLoot ? '' : 'dimmed'}" id="cfg-loot-categories">
+          <label class="mu-toggle-row">
+            <div>
+              <span style="color:#fde047;font-weight:700">🪙 金幣（Zen）</span>
+            </div>
+            <input id="cfg-loot-zen" type="checkbox" ${filter.zen ? 'checked' : ''} ${auto.autoLoot ? '' : 'disabled'} />
+          </label>
+          <label class="mu-toggle-row">
+            <div>
+              <span style="color:#e879f9;font-weight:700">💎 寶石／羽毛／合成材料</span>
+              <div class="mu-list-sub">祝福・靈魂・生命・瑪雅・創造・洛克／神鷹之羽・昆頓寶盒・轉職信物・門票</div>
+            </div>
+            <input id="cfg-loot-materials" type="checkbox" ${filter.materials ? 'checked' : ''} ${auto.autoLoot ? '' : 'disabled'} />
+          </label>
+          <label class="mu-toggle-row">
+            <div>
+              <span style="color:#22d3ee;font-weight:700">📖 技能書</span>
+            </div>
+            <input id="cfg-loot-skillbooks" type="checkbox" ${filter.skillbooks ? 'checked' : ''} ${auto.autoLoot ? '' : 'disabled'} />
+          </label>
+          <label class="mu-toggle-row">
+            <div>
+              <span style="color:#cbd5e1;font-weight:700">⚔️ 普通裝備／一般白裝</span>
+            </div>
+            <input id="cfg-loot-normal" type="checkbox" ${filter.normalEquip ? 'checked' : ''} ${auto.autoLoot ? '' : 'disabled'} />
+          </label>
+          <label class="mu-toggle-row">
+            <div>
+              <span style="color:#4ade80;font-weight:700">✨ 卓越裝備（綠字詞條裝備）</span>
+            </div>
+            <input id="cfg-loot-excellent" type="checkbox" ${filter.excellentEquip ? 'checked' : ''} ${auto.autoLoot ? '' : 'disabled'} />
+          </label>
+          <label class="mu-toggle-row">
+            <div>
+              <span style="color:#38bdf8;font-weight:700">🍀 幸運／追加屬性裝備</span>
+            </div>
+            <input id="cfg-loot-luckopt" type="checkbox" ${filter.luckOptionEquip ? 'checked' : ''} ${auto.autoLoot ? '' : 'disabled'} />
+          </label>
+          <label class="mu-toggle-row">
+            <div>
+              <span style="color:#f87171;font-weight:700">❤ 藥水（紅水／藍水）</span>
+            </div>
+            <input id="cfg-loot-potions" type="checkbox" ${filter.potions ? 'checked' : ''} ${auto.autoLoot ? '' : 'disabled'} />
+          </label>
+        </div>
+      `;
+      body.append(lootSec);
+
+      const bindFilter = (id: string, key: keyof typeof filter) => {
+        const el = lootSec.querySelector(id) as HTMLInputElement;
+        el.addEventListener('change', () => {
+          filter[key] = el.checked;
+          this.world.flushSave();
+          this.cb.onRefresh();
+        });
+      };
+
+      const autoLootEl = lootSec.querySelector('#cfg-autoloot') as HTMLInputElement;
+      autoLootEl.addEventListener('change', () => {
+        auto.autoLoot = autoLootEl.checked;
+        this.world.flushSave();
+        this.cb.onRefresh();
+        this.render();
+      });
+
+      lootSec.querySelector('#btn-loot-all')!.addEventListener('click', () => {
+        auto.autoLoot = true;
+        filter.zen = true;
+        filter.materials = true;
+        filter.skillbooks = true;
+        filter.normalEquip = true;
+        filter.excellentEquip = true;
+        filter.luckOptionEquip = true;
+        filter.potions = true;
+        this.world.flushSave();
+        this.cb.onToast('已啟用全部類別自動拾取', 'green');
+        this.render();
+      });
+
+      lootSec.querySelector('#btn-loot-rare')!.addEventListener('click', () => {
+        auto.autoLoot = true;
+        filter.zen = true;
+        filter.materials = true;
+        filter.skillbooks = true;
+        filter.normalEquip = false;
+        filter.excellentEquip = true;
+        filter.luckOptionEquip = true;
+        filter.potions = false;
+        this.world.flushSave();
+        this.cb.onToast('已套用「僅撿稀有與金幣」過濾規則', 'gold');
+        this.render();
+      });
+
+      bindFilter('#cfg-loot-zen', 'zen');
+      bindFilter('#cfg-loot-materials', 'materials');
+      bindFilter('#cfg-loot-skillbooks', 'skillbooks');
+      bindFilter('#cfg-loot-normal', 'normalEquip');
+      bindFilter('#cfg-loot-excellent', 'excellentEquip');
+      bindFilter('#cfg-loot-luckopt', 'luckOptionEquip');
+      bindFilter('#cfg-loot-potions', 'potions');
+
+      // ==================== 2. AUTO-SELL SECTION ====================
+      const matchCountInBag = p.inventory.filter((it) =>
+        shouldAutoSellItem(it, { ...sell, enabled: true })
+      ).length;
+
+      const sellSec = document.createElement('div');
+      sellSec.className = 'mu-section';
+      sellSec.innerHTML = `
+        <div class="mu-section-title">
+          <span>💰 自動賣出規則 (Auto-Sell)</span>
+          <span class="mu-list-sub">背包 ${p.inventory.length}/${maxSlots}</span>
+        </div>
+        <label class="mu-toggle-row master">
+          <div>
+            <strong>啟用自動賣出（換成 Zen）</strong>
+            <div class="mu-list-sub">掛機自動拾取時依規則將多餘裝備直接換成金幣</div>
+          </div>
+          <input id="cfg-autosell-enabled" type="checkbox" ${sell.enabled ? 'checked' : ''} />
+        </label>
+
+        <div class="mu-mode-pills">
+          <button class="mu-btn sm ${sell.mode === 'on_pickup' ? '' : 'secondary'}" id="cfg-autosell-mode-pickup">⚡ 拾取後立即賣出</button>
+          <button class="mu-btn sm ${sell.mode === 'bag_threshold' ? '' : 'secondary'}" id="cfg-autosell-mode-bag">🎒 背包達門檻時賣出</button>
+        </div>
+
+        ${
+          sell.mode === 'bag_threshold'
+            ? `<label style="font-size:11.5px;display:flex;flex-direction:column;gap:4px">
+                <span>背包觸發自動賣出門檻：<strong id="cfg-autosell-bag-val">${Math.round(sell.bagThresholdPct * 100)}%</strong>（達 <span id="cfg-autosell-bag-slots">${Math.ceil(maxSlots * sell.bagThresholdPct)}</span>/${maxSlots} 格觸發）</span>
+                <input id="cfg-autosell-bag-pct" type="range" min="50" max="95" step="5" value="${Math.round(sell.bagThresholdPct * 100)}" style="width:100%" />
+              </label>`
+            : ''
+        }
+
+        <div class="mu-loot-list">
+          <label class="mu-toggle-row">
+            <div>
+              <strong>自動賣出普通白裝</strong>
+              <div class="mu-list-sub">無卓越、無幸運、無追加屬性之一般裝備（非材料）</div>
+            </div>
+            <input id="cfg-autosell-white" type="checkbox" ${sell.sellNormalWhite ? 'checked' : ''} />
+          </label>
+
+          <div class="mu-toggle-row">
+            <div style="flex:1;min-width:0">
+              <strong>自動賣出低階非卓越裝備</strong>
+              <div class="mu-list-sub">階級 ≤ 指定門檻之非卓越武器／防具／飾品</div>
+            </div>
+            <select id="cfg-autosell-tier" class="mu-tier-select" aria-label="低階裝備門檻">
+              ${[1, 2, 3, 4, 5]
+                .map(
+                  (t) =>
+                    `<option value="${t}" ${sell.maxSellTier === t ? 'selected' : ''}>≤ 第 ${t} 階</option>`
+                )
+                .join('')}
+            </select>
+            <input id="cfg-autosell-lowtier" type="checkbox" ${sell.sellLowTierEquip ? 'checked' : ''} aria-label="自動賣出低階非卓越裝備" />
+          </div>
+
+          <label class="mu-toggle-row">
+            <div>
+              <span>僅賣出無幸運且無追加裝備</span>
+              <div class="mu-list-sub">勾選後保留含「幸運」或「+追4~16」之低階裝備</div>
+            </div>
+            <input id="cfg-autosell-noluckopt" type="checkbox" ${sell.sellNoLuckNoOptOnly ? 'checked' : ''} />
+          </label>
+        </div>
+
+        <div class="mu-safety-shield">
+          <label class="mu-toggle-row" style="background:transparent;border:none;padding:0">
+            <div>
+              <strong style="color:#86efac">🛡️ 安全保護鎖（預設保護）</strong>
+              <div class="mu-list-sub" style="color:#bbf7d0">
+                絕不自動賣出：卓越裝備、五種寶石、洛克／神鷹之羽、技能書、昆頓寶盒、活動門票、轉職信物、翅膀、寵物、瑪雅武器，以及高階(≥6階)／高強化(+7↑)裝備。
+              </div>
+            </div>
+            <input id="cfg-autosell-protect" type="checkbox" ${sell.protectRareItems ? 'checked' : ''} />
+          </label>
+        </div>
+
+        <div class="mu-autosell-footer">
+          <div class="mu-list-sub">
+            本次自動賣出：<strong class="mu-zen-txt">${this.world.autoSoldCount} 件（+${this.world.autoSoldZen.toLocaleString()} Zen）</strong>
+          </div>
+          <button class="mu-btn sm ${matchCountInBag > 0 ? 'success' : 'secondary'}" id="btn-autosell-now">
+            💰 立即清理背包 (${matchCountInBag}件)
+          </button>
+        </div>
+      `;
+      body.append(sellSec);
+
+      const sellEnabledEl = sellSec.querySelector('#cfg-autosell-enabled') as HTMLInputElement;
+      sellEnabledEl.addEventListener('change', () => {
+        sell.enabled = sellEnabledEl.checked;
+        this.world.flushSave();
+        this.cb.onRefresh();
+        this.cb.onToast(
+          sell.enabled ? '💰 自動賣出已啟動（安全保護鎖生效中）' : '已關閉自動賣出',
+          sell.enabled ? 'gold' : 'info'
+        );
+      });
+
+      sellSec.querySelector('#cfg-autosell-mode-pickup')!.addEventListener('click', () => {
+        sell.mode = 'on_pickup';
+        this.world.flushSave();
+        this.render();
+      });
+
+      sellSec.querySelector('#cfg-autosell-mode-bag')!.addEventListener('click', () => {
+        sell.mode = 'bag_threshold';
+        this.world.flushSave();
+        this.render();
+      });
+
+      const bagRange = sellSec.querySelector('#cfg-autosell-bag-pct') as HTMLInputElement | null;
+      const bagVal = sellSec.querySelector('#cfg-autosell-bag-val') as HTMLElement | null;
+      const bagSlots = sellSec.querySelector('#cfg-autosell-bag-slots') as HTMLElement | null;
+      bagRange?.addEventListener('input', () => {
+        sell.bagThresholdPct = Number(bagRange.value) / 100;
+        if (bagVal) bagVal.textContent = `${bagRange.value}%`;
+        if (bagSlots) bagSlots.textContent = String(Math.ceil(maxSlots * sell.bagThresholdPct));
+        this.world.markDirty();
+      });
+      bagRange?.addEventListener('change', () => {
+        sell.bagThresholdPct = Number(bagRange.value) / 100;
+        this.world.flushSave();
+      });
+
+      const sellWhiteEl = sellSec.querySelector('#cfg-autosell-white') as HTMLInputElement;
+      sellWhiteEl.addEventListener('change', () => {
+        sell.sellNormalWhite = sellWhiteEl.checked;
+        this.world.flushSave();
+        this.render();
+      });
+
+      const sellLowTierEl = sellSec.querySelector('#cfg-autosell-lowtier') as HTMLInputElement;
+      sellLowTierEl.addEventListener('change', () => {
+        sell.sellLowTierEquip = sellLowTierEl.checked;
+        this.world.flushSave();
+        this.render();
+      });
+
+      const sellTierSelect = sellSec.querySelector('#cfg-autosell-tier') as HTMLSelectElement;
+      sellTierSelect.addEventListener('change', () => {
+        sell.maxSellTier = Number(sellTierSelect.value);
+        this.world.flushSave();
+        this.render();
+      });
+
+      const sellNoLuckEl = sellSec.querySelector('#cfg-autosell-noluckopt') as HTMLInputElement;
+      sellNoLuckEl.addEventListener('change', () => {
+        sell.sellNoLuckNoOptOnly = sellNoLuckEl.checked;
+        this.world.flushSave();
+        this.render();
+      });
+
+      const sellProtectEl = sellSec.querySelector('#cfg-autosell-protect') as HTMLInputElement;
+      sellProtectEl.addEventListener('change', () => {
+        sell.protectRareItems = sellProtectEl.checked;
+        this.world.flushSave();
+        this.render();
+      });
+
+      sellSec.querySelector('#btn-autosell-now')!.addEventListener('click', () => {
+        const res = this.world.sweepInventoryAutoSell(true);
+        if (res.soldCount === 0) {
+          this.cb.onToast('背包內沒有符合自動賣出規則的裝備（稀有物已受安全保護）', 'info');
+        } else {
+          this.world.flushSave();
+        }
+        this.cb.onRefresh();
+        this.render();
+      });
+      return;
+    }
+
+    // ==================== TAB 2: POTIONS & AUTO-HUNT ASSIST ====================
     const sec = document.createElement('div');
     sec.className = 'mu-section';
     sec.innerHTML = `
-      <div class="mu-section-title"><span>自動喝藥與掛機設定</span></div>
-      <label style="font-size:12.5px;display:flex;justify-content:space-between;align-items:center">
+      <div class="mu-section-title"><span>⚡ 自動喝藥與掛機輔助</span></div>
+      <label class="mu-toggle-row master">
+        <div>
+          <strong>⚡ 自動掛機刷怪</strong>
+          <div class="mu-list-sub">自動尋怪、施放技能並配合拾取／賣出規則掛機</div>
+        </div>
+        <input id="cfg-autohunt" type="checkbox" ${auto.autoHunt ? 'checked' : ''} />
+      </label>
+      <label class="mu-toggle-row">
         <span>啟用自動喝藥</span>
         <input id="cfg-autopot" type="checkbox" ${auto.autoPotion ? 'checked' : ''} />
       </label>
@@ -2550,11 +2886,7 @@ export class PanelManager {
         藍水自動觸發門檻：<strong id="cfg-mp-val">${Math.round(auto.mpThreshold * 100)}%</strong>
         <input id="cfg-mp-range" type="range" min="15" max="90" step="5" value="${Math.round(auto.mpThreshold * 100)}" style="width:100%" />
       </label>
-      <label style="font-size:12.5px;display:flex;justify-content:space-between;align-items:center">
-        <span>自動拾取附近戰利品與金幣</span>
-        <input id="cfg-autoloot" type="checkbox" ${auto.autoLoot ? 'checked' : ''} />
-      </label>
-      <label style="font-size:12.5px;display:flex;justify-content:space-between;align-items:center">
+      <label class="mu-toggle-row">
         <span>掛機自動施放輔助 Buff / 治療</span>
         <input id="cfg-autobuff" type="checkbox" ${auto.autoBuff ? 'checked' : ''} />
       </label>
@@ -2562,35 +2894,44 @@ export class PanelManager {
 
     body.append(sec);
 
+    const autoHunt = sec.querySelector('#cfg-autohunt') as HTMLInputElement;
     const hpRange = sec.querySelector('#cfg-hp-range') as HTMLInputElement;
     const mpRange = sec.querySelector('#cfg-mp-range') as HTMLInputElement;
     const hpVal = sec.querySelector('#cfg-hp-val') as HTMLElement;
     const mpVal = sec.querySelector('#cfg-mp-val') as HTMLElement;
     const autoPot = sec.querySelector('#cfg-autopot') as HTMLInputElement;
-    const autoLoot = sec.querySelector('#cfg-autoloot') as HTMLInputElement;
     const autoBuff = sec.querySelector('#cfg-autobuff') as HTMLInputElement;
 
+    autoHunt.addEventListener('change', () => {
+      auto.autoHunt = autoHunt.checked;
+      this.world.flushSave();
+      this.cb.onRefresh();
+    });
     hpRange.addEventListener('input', () => {
       auto.hpThreshold = Number(hpRange.value) / 100;
       hpVal.textContent = `${hpRange.value}%`;
       this.world.markDirty();
+    });
+    hpRange.addEventListener('change', () => {
+      auto.hpThreshold = Number(hpRange.value) / 100;
+      this.world.flushSave();
     });
     mpRange.addEventListener('input', () => {
       auto.mpThreshold = Number(mpRange.value) / 100;
       mpVal.textContent = `${mpRange.value}%`;
       this.world.markDirty();
     });
+    mpRange.addEventListener('change', () => {
+      auto.mpThreshold = Number(mpRange.value) / 100;
+      this.world.flushSave();
+    });
     autoPot.addEventListener('change', () => {
       auto.autoPotion = autoPot.checked;
-      this.world.markDirty();
-    });
-    autoLoot.addEventListener('change', () => {
-      auto.autoLoot = autoLoot.checked;
-      this.world.markDirty();
+      this.world.flushSave();
     });
     autoBuff.addEventListener('change', () => {
       auto.autoBuff = autoBuff.checked;
-      this.world.markDirty();
+      this.world.flushSave();
     });
   }
 

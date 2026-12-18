@@ -382,6 +382,38 @@ export interface ClassChangeState {
   requiredTokens: number;
 }
 
+export type AutoLootCategory =
+  | 'zen'
+  | 'materials'
+  | 'skillbooks'
+  | 'normalEquip'
+  | 'excellentEquip'
+  | 'luckOptionEquip'
+  | 'potions';
+
+export interface AutoLootFilter {
+  zen: boolean;
+  materials: boolean;
+  skillbooks: boolean;
+  normalEquip: boolean;
+  excellentEquip: boolean;
+  luckOptionEquip: boolean;
+  potions: boolean;
+}
+
+export type AutoSellMode = 'on_pickup' | 'bag_threshold';
+
+export interface AutoSellConfig {
+  enabled: boolean;
+  mode: AutoSellMode;
+  bagThresholdPct: number; // 0.5..0.95
+  sellNormalWhite: boolean;
+  sellLowTierEquip: boolean;
+  maxSellTier: number; // 1..5
+  sellNoLuckNoOptOnly: boolean;
+  protectRareItems: boolean; // default true: protects excellent, tier>=6, enhance>=7 (+ hard protection on jewels/feathers/books/boxes/tickets/quest/wings/pets/chaos weapons)
+}
+
 export interface AutoSettings {
   autoHunt: boolean;
   autoPotion: boolean;
@@ -389,6 +421,8 @@ export interface AutoSettings {
   mpThreshold: number; // 0.1..0.9
   autoLoot: boolean;
   autoBuff: boolean;
+  lootFilter: AutoLootFilter;
+  autoSell: AutoSellConfig;
 }
 
 export interface PlayerSaveData {

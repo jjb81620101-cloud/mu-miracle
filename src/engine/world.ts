@@ -63,6 +63,16 @@ import {
   type InstanceRewardSummary,
 } from '../systems/instances';
 import { awardExperience, calculateEffectiveExp } from '../systems/leveling';
+import {
+  canAcceptAutoPickup,
+  computeItemSellValue,
+  isBagAtAutoSellThreshold,
+  normalizeAutoSettings,
+  runAutoSellInventorySweep,
+  shouldAutoPickupDrop,
+  shouldAutoSellItem,
+  type AutoSellSweepResult,
+} from '../systems/autoLoot';
 import { addItemToInventory, createItemInstance, rollMonsterDrops } from '../systems/loot';
 import { recordKillForPkWash } from '../systems/pkSim';
 import {
@@ -213,6 +223,9 @@ export class GameWorld {
   hpPotCooldown = 0;
   mpPotCooldown = 0;
   regenAccum = 0;
+  autoPickedCount = 0;
+  autoSoldCount = 0;
+  autoSoldZen = 0;
 
   private nextMonsterId = 1;
   private nextDropId = 1;
@@ -231,6 +244,7 @@ export class GameWorld {
     initialPhase4?: Phase4ExtensionState
   ) {
     this.player = player;
+    this.player.autoSettings = normalizeAutoSettings(this.player.autoSettings);
     this.saveManager = saveManager;
     this.callbacks = callbacks;
     this.quality = quality ?? new AdaptiveQualityController();
@@ -278,6 +292,11 @@ export class GameWorld {
 
   markDirty(): void {
     this.saveManager?.markDirty();
+    this.callbacks.onPlayerMutated?.();
+  }
+
+  flushSave(): void {
+    this.saveManager?.flushNow(this.player);
     this.callbacks.onPlayerMutated?.();
   }
 
@@ -2476,11 +2495,37 @@ export class GameWorld {
     this.markDirty();
   }
 
-  pickupDrop(index: number): boolean {
+  sweepInventoryAutoSell(forceEnable: boolean = false): AutoSellSweepResult {
+    const cfg = forceEnable
+      ? { ...this.player.autoSettings.autoSell, enabled: true }
+      : this.player.autoSettings.autoSell;
+    const res = runAutoSellInventorySweep(this.player, cfg);
+    if (res.soldCount > 0) {
+      this.autoSoldCount += res.soldCount;
+      this.autoSoldZen += res.earnedZen;
+      this.floatingTexts.spawn(
+        this.player.x,
+        this.player.y - 22,
+        `💰 自動賣出 ${res.soldCount} 件 +${res.earnedZen.toLocaleString()} Zen`,
+        'loot'
+      );
+      this.callbacks.onToast?.(
+        `💰 已自動賣出 ${res.soldCount} 件符合規則裝備，獲得 ${res.earnedZen.toLocaleString()} Zen`,
+        'gold'
+      );
+      this.markDirty();
+    }
+    return res;
+  }
+
+  pickupDrop(index: number, options: { fromAutoLoot?: boolean } = {}): boolean {
     const drop = this.drops[index];
     if (!drop) return false;
+    const fromAutoLoot = Boolean(options.fromAutoLoot);
+
     if (drop.zen) {
       this.player.zen += drop.zen;
+      if (fromAutoLoot) this.autoPickedCount += 1;
       this.floatingTexts.spawn(drop.x, drop.y - 16, `+${drop.zen} Zen`, 'loot');
       this.drops.splice(index, 1);
       const colDone = recordDailyQuestProgress(
@@ -2499,6 +2544,7 @@ export class GameWorld {
       if (drop.item.templateId === 'quest_archangel_weapon' && this.bloodCastle) {
         onBloodCastleWeaponPickedUp(this.bloodCastle);
         addItemToInventory(this.player, drop.item);
+        if (fromAutoLoot) this.autoPickedCount += 1;
         this.floatingTexts.spawn(drop.x, drop.y - 24, '⚔️ 獲得大天使武器！', 'loot');
         this.drops.splice(index, 1);
         this.callbacks.onToast?.(
@@ -2511,15 +2557,57 @@ export class GameWorld {
         this.markDirty();
         return true;
       }
+
+      const autoSell = this.player.autoSettings.autoSell;
+      if (
+        fromAutoLoot &&
+        autoSell.enabled &&
+        autoSell.mode === 'on_pickup' &&
+        shouldAutoSellItem(drop.item, autoSell)
+      ) {
+        const sellValue = computeItemSellValue(drop.item);
+        this.player.zen += sellValue;
+        this.autoPickedCount += 1;
+        this.autoSoldCount += 1;
+        this.autoSoldZen += sellValue;
+        this.floatingTexts.spawn(
+          drop.x,
+          drop.y - 18,
+          `💰 自動賣出 +${sellValue.toLocaleString()} Zen`,
+          'loot'
+        );
+        this.drops.splice(index, 1);
+        const colDone = recordDailyQuestProgress(
+          this.worldEvents.phase3,
+          'collect',
+          1,
+          this.player.level
+        );
+        for (const q of colDone) {
+          this.callbacks.onToast?.(`✅ 每日任務完成：【${q.title}】可前往領獎！`, 'green');
+        }
+        this.markDirty();
+        return true;
+      }
+
       const tpl = getItemTemplate(drop.item.templateId);
       if (tpl.category === 'quest') {
         recordQuestTokenCollected(this.player, drop.item.templateId);
       }
-      const added = addItemToInventory(this.player, drop.item);
+      let added = addItemToInventory(this.player, drop.item);
+      if (!added && fromAutoLoot && autoSell.enabled && autoSell.mode === 'bag_threshold') {
+        const swept = this.sweepInventoryAutoSell(false);
+        if (swept.soldCount > 0) {
+          added = addItemToInventory(this.player, drop.item);
+        }
+      }
       if (!added) {
-        this.callbacks.onToast?.('背包已滿！請先清理或擴充倉庫頁。', 'danger');
+        if (!fromAutoLoot) {
+          this.callbacks.onToast?.('背包已滿！請先清理或擴充倉庫頁。', 'danger');
+        }
         return false;
       }
+      if (fromAutoLoot) this.autoPickedCount += 1;
       this.floatingTexts.spawn(drop.x, drop.y - 16, `獲得 ${drop.label}`, 'loot');
       this.drops.splice(index, 1);
       const colDone = recordDailyQuestProgress(
@@ -2530,6 +2618,14 @@ export class GameWorld {
       );
       for (const q of colDone) {
         this.callbacks.onToast?.(`✅ 每日任務完成：【${q.title}】可前往領獎！`, 'green');
+      }
+      if (
+        fromAutoLoot &&
+        autoSell.enabled &&
+        autoSell.mode === 'bag_threshold' &&
+        isBagAtAutoSellThreshold(this.player, autoSell)
+      ) {
+        this.sweepInventoryAutoSell(false);
       }
       this.markDirty();
       return true;
@@ -2644,7 +2740,7 @@ export class GameWorld {
     this.particles.update(dt);
     this.floatingTexts.update(dt);
 
-    // Ground drops expiry + auto-pickup
+    // Ground drops expiry + auto-pickup (respects Auto-Pickup master switch & category filters)
     for (let i = this.drops.length - 1; i >= 0; i--) {
       const d = this.drops[i];
       d.age += dt;
@@ -2654,9 +2750,25 @@ export class GameWorld {
       }
       const dx = this.player.x - d.x;
       const dy = this.player.y - d.y;
-      const pickupRadius = this.player.autoSettings.autoLoot ? 78 : 34;
-      if (dx * dx + dy * dy <= pickupRadius * pickupRadius) {
-        this.pickupDrop(i);
+      const distSq = dx * dx + dy * dy;
+
+      // Blood Castle objective relic is always pickable in close range
+      if (d.item?.templateId === 'quest_archangel_weapon') {
+        if (distSq <= 64 * 64) {
+          this.pickupDrop(i, { fromAutoLoot: true });
+        }
+        continue;
+      }
+
+      if (
+        this.player.autoSettings.autoLoot &&
+        shouldAutoPickupDrop(d, this.player.autoSettings) &&
+        canAcceptAutoPickup(this.player, d)
+      ) {
+        const pickupRadius = 88;
+        if (distSq <= pickupRadius * pickupRadius) {
+          this.pickupDrop(i, { fromAutoLoot: true });
+        }
       }
     }
 
@@ -2844,16 +2956,26 @@ export class GameWorld {
       }
     }
 
-    // 2. Pick nearby high-value drop first
+    // 2. Walk toward nearby eligible drops according to Auto-Pickup filter (prioritizing high-value drops)
     if (this.player.autoSettings.autoLoot) {
+      let bestDrop: GroundDropEntity | null = null;
+      let bestPriority = -1;
+      let bestDistSq = 360 * 360;
       for (const d of this.drops) {
-        if (d.beamStrength >= 1.2) {
-          const distSq = (d.x - this.player.x) ** 2 + (d.y - this.player.y) ** 2;
-          if (distSq < 340 * 340 && distSq > 65 * 65) {
-            this.moveTarget = { x: d.x, y: d.y };
-            return;
-          }
+        if (!shouldAutoPickupDrop(d, this.player.autoSettings)) continue;
+        if (!canAcceptAutoPickup(this.player, d)) continue;
+        const distSq = (d.x - this.player.x) ** 2 + (d.y - this.player.y) ** 2;
+        if (distSq >= 360 * 360 || distSq <= 54 * 54) continue;
+        const priority = d.beamStrength >= 1.2 ? 2 : 1;
+        if (priority > bestPriority || (priority === bestPriority && distSq < bestDistSq)) {
+          bestPriority = priority;
+          bestDistSq = distSq;
+          bestDrop = d;
         }
+      }
+      if (bestDrop) {
+        this.moveTarget = { x: bestDrop.x, y: bestDrop.y };
+        return;
       }
     }
 

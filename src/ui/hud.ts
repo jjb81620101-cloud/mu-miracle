@@ -51,6 +51,7 @@ export class GameHud {
   private hpPotCountEl!: HTMLElement;
   private mpPotCountEl!: HTMLElement;
   private autoBtnEl!: HTMLButtonElement;
+  private autoCfgBtnEl!: HTMLButtonElement;
   private statBadgeEl!: HTMLElement;
   private eventBadgeEl!: HTMLElement;
   private socialBadgeEl!: HTMLElement;
@@ -152,7 +153,7 @@ export class GameHud {
           <div class="mu-pot-row">
             <button class="mu-pot-btn hp" id="btn-pot-hp"><span class="mu-pot-dot hp"></span>紅水 <span id="cnt-pot-hp">0</span></button>
             <button class="mu-pot-btn mp" id="btn-pot-mp"><span class="mu-pot-dot mp"></span>藍水 <span id="cnt-pot-mp">0</span></button>
-            <button class="mu-pot-btn cfg" id="btn-auto-cfg">⚙ 喝藥</button>
+            <button class="mu-pot-btn cfg" id="btn-auto-cfg" title="掛機拾取、自動賣出與喝藥設定">⚙ 掛機設定</button>
           </div>
           <div class="mu-skill-bar" id="hud-skill-bar"></div>
         </div>
@@ -201,6 +202,7 @@ export class GameHud {
     this.hpPotCountEl = bottom.querySelector('#cnt-pot-hp')!;
     this.mpPotCountEl = bottom.querySelector('#cnt-pot-mp')!;
     this.autoBtnEl = bottom.querySelector('#nav-auto')!;
+    this.autoCfgBtnEl = bottom.querySelector('#btn-auto-cfg')!;
     this.statBadgeEl = bottom.querySelector('#hud-stat-dot')!;
     this.eventBadgeEl = bottom.querySelector('#hud-event-dot')!;
     this.socialBadgeEl = bottom.querySelector('#hud-social-dot')!;
@@ -389,9 +391,12 @@ export class GameHud {
     this.hpPotCountEl.textContent = String(hpPots);
     this.mpPotCountEl.textContent = String(mpPots);
 
-    // Auto-hunt state
+    // Auto-hunt & Auto-Sell indicator state
     this.autoBtnEl.classList.toggle('auto-on', p.autoSettings.autoHunt);
     this.autoBtnEl.textContent = p.autoSettings.autoHunt ? '⚡掛機中' : '⚡掛機';
+    const sellOn = Boolean(p.autoSettings.autoSell?.enabled);
+    this.autoCfgBtnEl.classList.toggle('sell-active', sellOn);
+    this.autoCfgBtnEl.textContent = sellOn ? '⚙ 拾取·賣' : '⚙ 掛機設定';
 
     // Free stat points badge
     if (p.freeStatPoints > 0) {

@@ -8,6 +8,10 @@ import type {
   PlayerSaveData,
   SaveEnvelope,
 } from '../types/game';
+import {
+  createDefaultAutoSettings,
+  normalizeAutoSettings,
+} from './autoLoot';
 import { createItemInstance } from './loot';
 import { computeDerivedStats } from './stats';
 
@@ -97,14 +101,7 @@ export function createNewPlayer(classId: ClassId = 'dk', name?: string): PlayerS
       requiredTokens: 0,
     },
     masterBranches: { defense: 0, skill: 0, attack: 0 },
-    autoSettings: {
-      autoHunt: false,
-      autoPotion: true,
-      hpThreshold: 0.65,
-      mpThreshold: 0.35,
-      autoLoot: true,
-      autoBuff: true,
-    },
+    autoSettings: createDefaultAutoSettings(),
     killsTotal: 0,
     playTimeSeconds: 0,
   };
@@ -223,16 +220,7 @@ export function deserializeSave(raw: string | null): SaveEnvelope | null {
     if (!p.masterBranches) {
       p.masterBranches = { defense: 0, skill: 0, attack: 0 };
     }
-    if (!p.autoSettings) {
-      p.autoSettings = {
-        autoHunt: false,
-        autoPotion: true,
-        hpThreshold: 0.65,
-        mpThreshold: 0.35,
-        autoLoot: true,
-        autoBuff: true,
-      };
-    }
+    p.autoSettings = normalizeAutoSettings(p.autoSettings);
     if (!p.classChange) {
       p.classChange = { questStage: 'none', tokenCount: 0, requiredTokens: 0 };
     }
