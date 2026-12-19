@@ -467,11 +467,11 @@ export function tickDevilSquareRun(
   }
 
   let shouldSpawnNextWave = false;
-  const waveInterval = 22; // Endless waves: new wave every 22s or early when cleared
+  const waveInterval = 20; // Endless waves: new wave every 20s or 1.5s after clearing current wave
   const hasWaveLimit = run.maxWaves > 0;
   if (
     (!hasWaveLimit || run.wave < run.maxWaves) &&
-    (run.waveTimerSec >= waveInterval || (aliveMonstersCount === 0 && run.waveTimerSec >= 2.5))
+    (run.waveTimerSec >= waveInterval || (aliveMonstersCount === 0 && run.waveTimerSec >= 1.5))
   ) {
     run.wave += 1;
     run.waveTimerSec = 0;

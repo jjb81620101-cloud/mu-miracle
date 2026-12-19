@@ -714,10 +714,14 @@ export class GameWorld {
     });
 
     const bridgeCoords: Array<[number, number, string]> = [
-      [540, 1260, 'bc_skeleton_knight'],
-      [660, 1250, 'bc_skeleton_knight'],
-      [560, 1140, 'bc_magic_skeleton'],
-      [640, 1135, 'bc_magic_skeleton'],
+      [535, 1340, 'bc_skeleton_knight'],
+      [665, 1335, 'bc_skeleton_knight'],
+      [545, 1255, 'bc_magic_skeleton'],
+      [655, 1250, 'bc_magic_skeleton'],
+      [535, 1175, 'bc_skeleton_knight'],
+      [665, 1170, 'bc_skeleton_knight'],
+      [560, 1105, 'bc_magic_skeleton'],
+      [640, 1100, 'bc_magic_skeleton'],
     ];
     for (const [bx, by, tplId] of bridgeCoords) {
       this.spawnDynamicMonster(tplId, bx, by, {
@@ -751,21 +755,44 @@ export class GameWorld {
   private spawnBloodCastleCourtyardWave(): void {
     if (!this.bloodCastle) return;
     const count = this.bloodCastle.courtyardTarget;
+    const cols = 4;
+    const rows = Math.max(1, Math.ceil(count / cols));
     for (let i = 0; i < count; i++) {
-      const col = i % 3;
-      const row = Math.floor(i / 3);
-      const cx = 505 + col * 95 + (row % 2) * 18;
-      const cy = 870 - row * 115;
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const cx = 465 + col * 90 + (row % 2) * 14;
+      const cy = 895 - (row / Math.max(1, rows - 1)) * 340;
       const tplId = i % 2 === 0 ? 'bc_skeleton_knight' : 'bc_magic_skeleton';
       this.spawnDynamicMonster(tplId, cx, cy, {
         eventTag: { kind: 'bc_courtyard' },
-        statScale: this.bloodCastle.spec.statScale,
+        statScale: this.bloodCastle.spec.statScale * 1.12,
         levelOverride: this.bloodCastle.spec.monsterLevel + 2,
         noRespawn: true,
-        spotRadius: 180,
+        spotRadius: 210,
         aggroed: true,
       });
       this.particles.spawn('ring', cx, cy, 0, 0, 10, 46, 0.5, '#f43f5e', '#fde047');
+    }
+  }
+
+  private spawnBloodCastleStatueGuards(): void {
+    if (!this.bloodCastle) return;
+    const guardCoords: Array<[number, number, string]> = [
+      [520, 465, 'bc_skeleton_knight'],
+      [680, 465, 'bc_skeleton_knight'],
+      [535, 385, 'bc_magic_skeleton'],
+      [665, 385, 'bc_magic_skeleton'],
+    ];
+    for (const [gx, gy, tplId] of guardCoords) {
+      this.spawnDynamicMonster(tplId, gx, gy, {
+        eventTag: { kind: 'bc_bridge' },
+        statScale: this.bloodCastle.spec.statScale * 1.25,
+        levelOverride: this.bloodCastle.spec.monsterLevel + 4,
+        noRespawn: true,
+        spotRadius: 220,
+        aggroed: true,
+      });
+      this.particles.spawn('ring', gx, gy, 0, 0, 12, 50, 0.55, '#38bdf8', '#fde047');
     }
   }
 
@@ -2414,7 +2441,8 @@ export class GameWorld {
     } else if (monster.eventTag?.kind === 'bc_courtyard' && this.bloodCastle) {
       const { stageAdvanced } = onBloodCastleCourtyardMonsterKilled(this.bloodCastle);
       if (stageAdvanced) {
-        // Unlock Crystal Statue!
+        // Unlock Crystal Statue & summon altar guards!
+        this.spawnBloodCastleStatueGuards();
         const statue = this.monsters.find((m) => m.eventTag?.kind === 'bc_statue' && m.alive);
         if (statue) {
           statue.invulnerable = false;
@@ -2931,7 +2959,12 @@ export class GameWorld {
       if (shouldSpawnNextWave) {
         this.spawnDevilSquareWave(this.devilSquare.wave);
       }
-      if (timeExpired || (this.devilSquare.wave >= this.devilSquare.maxWaves && aliveCount === 0 && this.devilSquare.waveTimerSec >= 2.5)) {
+      const reachedWaveCap =
+        this.devilSquare.maxWaves > 0 &&
+        this.devilSquare.wave >= this.devilSquare.maxWaves &&
+        aliveCount === 0 &&
+        this.devilSquare.waveTimerSec >= 2.5;
+      if (timeExpired || reachedWaveCap) {
         this.finishDevilSquareNow();
         return;
       }

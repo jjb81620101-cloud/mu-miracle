@@ -179,4 +179,27 @@ describe('Phase 3: Blood Castle 4-Stage Objective Chain & Devil Square Multi-Wav
     expect(sanitizeCharacterName('  暗黑   魔導  ', 'dw')).toBe('暗黑 魔導');
     expect(sanitizeCharacterName('12345678901234567890', 'fe').length).toBe(16);
   });
+
+  it('keeps endless Devil Square running past wave 4 inside GameWorld.update without premature settlement', () => {
+    const player = createNewPlayer('dw', '無限波實測');
+    const world = new GameWorld(player);
+    expect(world.enterDevilSquare(1).ok).toBe(true);
+    expect(world.devilSquare?.spec.timeLimitSec).toBeGreaterThanOrEqual(300);
+
+    // Clear 6 consecutive waves inside GameWorld.update loop; must stay active and reach wave 7!
+    for (let targetWave = 2; targetWave <= 7; targetWave++) {
+      for (const m of world.monsters) {
+        m.alive = false;
+        m.hp = 0;
+      }
+      // Advance 2.0s (world.update clamps dt to 0.05s per frame) so waveTimerSec passes 1.5s clear threshold
+      for (let step = 0; step < 40; step++) {
+        world.update(0.05);
+      }
+      expect(world.devilSquare).not.toBeNull();
+      expect(world.devilSquare!.settled).toBe(false);
+      expect(world.devilSquare!.wave).toBe(targetWave);
+      expect(world.monsters.filter((m) => m.alive).length).toBeGreaterThanOrEqual(7);
+    }
+  });
 });
