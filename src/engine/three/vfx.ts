@@ -204,14 +204,15 @@ export class VfxManager3D {
       if (!vis) {
         const g = new THREE.Group();
         const isZen = Boolean(d.zen);
+        const hasGlow = d.beamStrength > 0.25;
         const crystal = new THREE.Mesh(
           isZen ? this.dropCoinGeo : this.dropCrystalGeo,
           new THREE.MeshStandardMaterial({
             color: new THREE.Color(d.beamColor),
-            emissive: new THREE.Color(d.beamColor),
-            emissiveIntensity: isZen ? 0.55 : 1.15,
-            metalness: 0.85,
-            roughness: 0.18,
+            emissive: new THREE.Color(hasGlow || isZen ? d.beamColor : '#000000'),
+            emissiveIntensity: isZen ? 0.45 : hasGlow ? 1.15 : 0.0,
+            metalness: hasGlow || isZen ? 0.85 : 0.25,
+            roughness: hasGlow || isZen ? 0.18 : 0.72,
           })
         );
         crystal.position.y = 0.32;

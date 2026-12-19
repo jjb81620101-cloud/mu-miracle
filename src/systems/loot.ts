@@ -102,9 +102,12 @@ export function getDropBeamVisual(item: ItemInstance): { color: string; strength
   if (tpl.category === 'ticket') return { color: '#c084fc', strength: 1.9 };
   if (tpl.category === 'jewel') return { color: '#e879f9', strength: 2.0 };
   if (item.excellentAffixes.length > 0) return { color: '#22c55e', strength: 2.2 };
-  if (item.enhanceLevel >= 3 || item.hasLuck) return { color: '#38bdf8', strength: 1.3 };
+  if (tpl.isChaosWeapon || tpl.category === 'wings' || tpl.category === 'pet') {
+    return { color: '#f59e0b', strength: 2.1 };
+  }
+  // White / normal equipment (non-excellent, non-special) does NOT emit light beams or glow
   if (tpl.category === 'weapon' || tpl.category === 'armor' || tpl.category === 'accessory') {
-    return { color: '#94a3b8', strength: 0.7 };
+    return { color: '#94a3b8', strength: 0 };
   }
   return { color: '#ef4444', strength: 0 };
 }

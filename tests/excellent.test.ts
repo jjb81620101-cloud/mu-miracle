@@ -3,7 +3,7 @@ import { ARMOR_EXC_IDS, ARMOR_EXC_POOL, WEAPON_EXC_IDS, WEAPON_EXC_POOL } from '
 import { getMonsterTemplate } from '../src/data/monsters';
 import { getSkillDef } from '../src/data/skills';
 import { computePlayerAttackDamage } from '../src/systems/combat';
-import { createItemInstance, getExcellentPoolForItem, rollExcellentAffixes } from '../src/systems/loot';
+import { createItemInstance, getDropBeamVisual, getExcellentPoolForItem, rollExcellentAffixes } from '../src/systems/loot';
 import { createNewPlayer } from '../src/systems/save';
 import { computeDerivedStats } from '../src/systems/stats';
 
@@ -59,5 +59,21 @@ describe('Excellent Affix Pools (2 x 6 = 12) & Combat Impact', () => {
     );
     expect(hit.kind).toBe('excellent');
     expect(hit.amount).toBeGreaterThan(0);
+  });
+});
+
+describe('Drop Glow Visibility (White Gear vs Special Gear)', () => {
+  it('disables glow/beam on white gear (even with luck/+enhance) and keeps glow on Excellent/special gear', () => {
+    const plainWhite = createItemInstance('wpn_dk_1');
+    const luckWhite = createItemInstance('wpn_dk_2', { enhanceLevel: 5, hasLuck: true, optionLevel: 8 });
+    const excellentSword = createItemInstance('wpn_dk_2', { excellentAffixes: ['exc_rate_10'] });
+    const wings = createItemInstance('wing_gen1_starter');
+    const jewel = createItemInstance('jewel_bless');
+
+    expect(getDropBeamVisual(plainWhite).strength).toBe(0);
+    expect(getDropBeamVisual(luckWhite).strength).toBe(0);
+    expect(getDropBeamVisual(excellentSword).strength).toBeGreaterThan(2);
+    expect(getDropBeamVisual(wings).strength).toBeGreaterThan(2);
+    expect(getDropBeamVisual(jewel).strength).toBeGreaterThan(1.5);
   });
 });
