@@ -1780,3 +1780,201 @@ body,
 .mu-quick-sell-actions .mu-btn {
   flex: 1 1 auto;
 }
+
+/* ==================== NEW USER CHARACTER CREATION / LOGIN OVERLAY ==================== */
+.mu-login-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 12px;
+  background: radial-gradient(circle at 50% 25%, rgba(30, 20, 48, 0.78), rgba(7, 9, 18, 0.92));
+  backdrop-filter: blur(6px);
+  overflow-y: auto;
+  pointer-events: auto;
+}
+
+.mu-login-card {
+  width: min(560px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  background: linear-gradient(180deg, rgba(22, 26, 44, 0.97), rgba(12, 15, 28, 0.98));
+  border: 1px solid rgba(212, 175, 55, 0.55);
+  border-radius: 16px;
+  padding: 18px 16px 16px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.75), 0 0 24px rgba(212, 175, 55, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: #f8fafc;
+}
+
+.mu-login-header {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mu-login-badge {
+  align-self: center;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: #fde68a;
+  background: rgba(212, 175, 55, 0.16);
+  border: 1px solid rgba(212, 175, 55, 0.42);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+
+.mu-login-title {
+  margin: 2px 0 0;
+  font-size: 20px;
+  font-weight: 800;
+  color: #fef3c7;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+}
+
+.mu-login-sub {
+  margin: 0;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.mu-login-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mu-login-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #fcd34d;
+}
+
+.mu-login-classes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.mu-login-class-card {
+  text-align: left;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 11px;
+  padding: 9px 10px;
+  color: #e2e8f0;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.mu-login-class-card:hover {
+  border-color: var(--cls-accent, #fbbf24);
+  background: rgba(30, 41, 59, 0.9);
+}
+
+.mu-login-class-card.selected {
+  border-color: var(--cls-accent, #fbbf24);
+  background: linear-gradient(155deg, rgba(212, 175, 55, 0.18), rgba(15, 23, 42, 0.95));
+  box-shadow: 0 0 0 1px var(--cls-accent, #fbbf24), 0 6px 18px rgba(0, 0, 0, 0.45);
+  transform: translateY(-1px);
+}
+
+.mu-login-class-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mu-login-class-icon {
+  font-size: 15px;
+}
+
+.mu-login-class-name {
+  font-size: 14px;
+  font-weight: 800;
+  color: #fff;
+}
+
+.mu-login-class-tag {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(168, 85, 247, 0.28);
+  color: #e9d5ff;
+  border: 1px solid rgba(192, 132, 252, 0.45);
+}
+
+.mu-login-class-path {
+  font-size: 10.5px;
+  color: #fbbf24;
+  font-weight: 600;
+}
+
+.mu-login-class-desc {
+  font-size: 11px;
+  color: #cbd5e1;
+  line-height: 1.35;
+}
+
+.mu-login-name-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.mu-login-name-input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(212, 175, 55, 0.45);
+  background: rgba(15, 23, 42, 0.9);
+  color: #fff;
+  font-size: 14px;
+  outline: none;
+}
+
+.mu-login-name-input:focus {
+  border-color: #fde047;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.25);
+}
+
+.mu-login-hint {
+  font-size: 11.5px;
+  color: #94a3b8;
+  line-height: 1.4;
+}
+
+.mu-login-start-btn {
+  width: 100%;
+  padding: 12px 16px;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  background: linear-gradient(180deg, #eab308, #b45309);
+  border: 1px solid #fde047;
+  color: #111827;
+  border-radius: 11px;
+  cursor: pointer;
+}
+
+.mu-login-start-btn:hover {
+  filter: brightness(1.08);
+}
+
+@media (max-width: 480px) {
+  .mu-login-classes {
+    grid-template-columns: 1fr;
+  }
+}

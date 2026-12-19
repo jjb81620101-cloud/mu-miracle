@@ -6,6 +6,7 @@ import { countClaimableDailyQuests } from '../systems/dailyQuests';
 import { countClaimableGuildQuests } from '../systems/guild';
 import {
   computeDevilSquareRankings,
+  getDevilSquareWaveScaling,
   getBloodCastleStageObjectiveText,
 } from '../systems/instances';
 import { expRequiredForLevel, MAX_NORMAL_LEVEL } from '../systems/leveling';
@@ -508,7 +509,7 @@ export class GameHud {
         this.instanceBannerEl.style.display = 'flex';
         this.instanceBannerEl.innerHTML = `
           <div class="mu-inst-info">
-            <div class="mu-inst-title">🔥 ${ds.spec.label} · 第 ${ds.wave}/${ds.maxWaves} 波 · ⏱ ${timeTxt}</div>
+            <div class="mu-inst-title">🔥 ${ds.spec.label} · 第 ${ds.wave} 波 (無限 · 獎勵 ×${getDevilSquareWaveScaling(ds.spec, ds.wave).waveRewardMultiplier.toFixed(2)}) · ⏱ ${timeTxt}</div>
             <div class="mu-inst-step">積分：${ds.score.toLocaleString()} 分 ｜ 擊殺：${ds.kills} ｜ 目前第 ${myRank} 名 (本機模擬)</div>
           </div>
           <div class="mu-inst-actions">

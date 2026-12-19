@@ -5,6 +5,7 @@ import { GameWorld } from './engine/world';
 import { createNewPlayer, ThrottledSaveManager } from './systems/save';
 import type { ClassId, MapId, NpcDef } from './types/game';
 import { GameHud } from './ui/hud';
+import { mountLoginScreen } from './ui/loginScreen';
 
 declare global {
   interface Window {
@@ -28,10 +29,8 @@ function bootstrap(): void {
 
   const saveManager = new ThrottledSaveManager(window.localStorage);
   const loaded = saveManager.load();
-  const initialPlayer = loaded ? loaded.player : createNewPlayer('dk', '奇蹟勇者');
-  if (!loaded) {
-    saveManager.flushNow(initialPlayer);
-  }
+  let awaitingCharacterCreate = !loaded;
+  const initialPlayer = loaded ? loaded.player : createNewPlayer('dk', '奇蹟劍士');
 
   let viewW = window.innerWidth;
   let viewH = window.innerHeight;
@@ -111,6 +110,27 @@ function bootstrap(): void {
 
   hud = new GameHud(uiRoot, world, handleSwitchClass);
 
+  if (awaitingCharacterCreate) {
+    mountLoginScreen({
+      container: uiRoot,
+      initialClassId: 'dk',
+      onPreviewClass: (classId) => {
+        if (!awaitingCharacterCreate) return;
+        world = buildWorld(createNewPlayer(classId));
+        bindDebugHandle();
+      },
+      onConfirm: (classId, playerName) => {
+        const fresh = createNewPlayer(classId, playerName);
+        world = buildWorld(fresh);
+        awaitingCharacterCreate = false;
+        saveManager.flushNow(world.player);
+        hud = new GameHud(uiRoot!, world, handleSwitchClass);
+        bindDebugHandle();
+        hud.showToast(`⚔️ 歡迎【${fresh.name}】降臨勇者大陸！`, 'gold');
+      },
+    });
+  }
+
   function bindDebugHandle(): void {
     window.__MU_APP__ = {
       world,
@@ -126,9 +146,11 @@ function bootstrap(): void {
   resizeCanvas();
   window.addEventListener('resize', resizeCanvas);
 
-  window.addEventListener('beforeunload', () => saveManager.flushNow(world.player));
+  window.addEventListener('beforeunload', () => {
+    if (!awaitingCharacterCreate) saveManager.flushNow(world.player);
+  });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') {
+    if (document.visibilityState === 'hidden' && !awaitingCharacterCreate) {
       saveManager.flushNow(world.player);
     }
   });
@@ -140,7 +162,7 @@ function bootstrap(): void {
   let pointerStartY = 0;
 
   canvas.addEventListener('pointerdown', (e) => {
-    if (hud.panels.activeModal) return;
+    if (awaitingCharacterCreate || hud.panels.activeModal) return;
     pointerDown = true;
     pointerMoved = false;
     pointerStartX = e.clientX;
@@ -202,6 +224,7 @@ function bootstrap(): void {
   };
 
   window.addEventListener('keydown', (e) => {
+    if (awaitingCharacterCreate) return;
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     keys.add(e.code);
     syncKeys();
@@ -239,7 +262,9 @@ function bootstrap(): void {
     lastTime = now;
 
     quality.recordFrame(realDt);
-    world.update(realDt);
+    if (!awaitingCharacterCreate) {
+      world.update(realDt);
+    }
 
     if (overlayCtx) {
       overlayCtx.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);

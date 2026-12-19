@@ -3,9 +3,14 @@ import { GameWorld } from '../src/engine/world';
 import {
   computeDevilSquareRankings,
   countTicketsForTier,
+  createDevilSquareRun,
+  getDevilSquareWaveScaling,
   recordDevilSquareKill,
+  settleDevilSquareRun,
   tickDevilSquareRun,
 } from '../src/systems/instances';
+import { WorldEventManager } from '../src/systems/worldEvents';
+import { sanitizeCharacterName } from '../src/ui/loginScreen';
 import { createNewPlayer } from '../src/systems/save';
 
 describe('Phase 3: Blood Castle 4-Stage Objective Chain & Devil Square Multi-Wave Ranking', () => {
@@ -126,5 +131,52 @@ describe('Phase 3: Blood Castle 4-Stage Objective Chain & Devil Square Multi-Wav
     expect(summary!.expGained).toBeGreaterThan(0);
     expect(world.map.id).toBe('lorencia');
     expect(world.worldEvents.phase3.devilSquareBestScore).toBe(ds.score);
+  });
+
+  it('supports endless Devil Square waves with strictly increasing monster strength and higher wave rewards', () => {
+    const playerLow = createNewPlayer('dw', '低波測試');
+    const playerHigh = createNewPlayer('dw', '高波測試');
+
+    const runLow = createDevilSquareRun(1, 'lorencia', 500, 500);
+    const runHigh = createDevilSquareRun(1, 'lorencia', 500, 500);
+    expect(runHigh.maxWaves).toBe(0); // unlimited
+
+    // Advance runHigh past old 4-wave cap all the way to wave 8
+    for (let w = 2; w <= 8; w++) {
+      const t = tickDevilSquareRun(runHigh, 3, 0);
+      expect(t.shouldSpawnNextWave).toBe(true);
+      expect(runHigh.wave).toBe(w);
+    }
+    expect(runHigh.wave).toBe(8);
+
+    // Monster strength, level, and wave reward multiplier strictly increase with wave
+    const s1 = getDevilSquareWaveScaling(runHigh.spec, 1);
+    const s3 = getDevilSquareWaveScaling(runHigh.spec, 3);
+    const s8 = getDevilSquareWaveScaling(runHigh.spec, 8);
+    expect(s3.statScale).toBeGreaterThan(s1.statScale);
+    expect(s8.statScale).toBeGreaterThan(s3.statScale);
+    expect(s8.monsterLevel).toBeGreaterThan(s3.monsterLevel);
+    expect(s3.hasBoss).toBe(true);
+    expect(s8.waveRewardMultiplier).toBeGreaterThan(s3.waveRewardMultiplier);
+    expect(s3.waveRewardMultiplier).toBeGreaterThan(s1.waveRewardMultiplier);
+
+    // Same score baseline, higher wave yields strictly higher EXP, Zen & bonus milestone items
+    runLow.score = 1500;
+    runHigh.score = 1500;
+    const sumLow = settleDevilSquareRun(runLow, playerLow, '魔法師', new WorldEventManager().phase3);
+    const sumHigh = settleDevilSquareRun(runHigh, playerHigh, '魔法師', new WorldEventManager().phase3);
+
+    expect(sumHigh.expGained).toBeGreaterThan(sumLow.expGained);
+    expect(sumHigh.zenGained).toBeGreaterThan(sumLow.zenGained);
+    expect(sumHigh.itemsGranted.some((x) => x.includes('生命寶石'))).toBe(true);
+    expect(sumHigh.itemsGranted.some((x) => x.includes('創造寶石'))).toBe(true);
+    expect(sumHigh.itemsGranted.some((x) => x.includes('昆頓寶盒 +2'))).toBe(true);
+  });
+
+  it('sanitizes new user character creation names with fallback per class', () => {
+    expect(sanitizeCharacterName('   ', 'dk')).toBe('奇蹟劍士');
+    expect(sanitizeCharacterName('', 'dl')).toBe('奇蹟聖導師');
+    expect(sanitizeCharacterName('  暗黑   魔導  ', 'dw')).toBe('暗黑 魔導');
+    expect(sanitizeCharacterName('12345678901234567890', 'fe').length).toBe(16);
   });
 });

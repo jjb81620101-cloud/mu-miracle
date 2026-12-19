@@ -2136,13 +2136,13 @@ export class PanelManager {
     dsSec.className = 'mu-section';
     dsSec.innerHTML = `
       <div class="mu-section-title">
-        <span>🔥 惡魔廣場（限時多波次積分 3D 副本）</span>
+        <span>🔥 惡魔廣場（無限波次積分 3D 副本）</span>
         <span class="mu-zen-txt">最高紀錄：${phase3.devilSquareBestScore.toLocaleString()} 分${
           phase3.devilSquareBestRank ? ` (#${phase3.devilSquareBestRank})` : ''
         }</span>
       </div>
       <div class="mu-list-sub">
-        於 3D 惡魔祭壇抵禦 4 波湧入魔物並累積擊殺積分！結算與 AI 競爭者進行排名比拚（<strong>本機模擬排名，非真人連線</strong>），前兩名加贈昆頓寶盒！
+        於 3D 惡魔祭壇挑戰<strong>不設上限的無限波次</strong>！清光即刷下一波，每波怪物強度持續提升，波數越高結算經驗、金幣、寶石與昆頓寶盒獎勵越豐厚（含<strong>本機模擬排名，非真人連線</strong>）！
       </div>
     `;
 
@@ -2933,7 +2933,7 @@ export class PanelManager {
 
       // ==================== 2. AUTO-SELL SECTION ====================
       const matchCountInBag = p.inventory.filter((it) =>
-        shouldAutoSellItem(it, { ...sell, enabled: true })
+        shouldAutoSellItem(it, { ...sell, enabled: true }, p)
       ).length;
 
       const sellSec = document.createElement('div');
@@ -2996,6 +2996,22 @@ export class PanelManager {
               <div class="mu-list-sub">勾選後保留含「幸運」或「+追4~16」之低階裝備</div>
             </div>
             <input id="cfg-autosell-noluckopt" type="checkbox" ${sell.sellNoLuckNoOptOnly ? 'checked' : ''} />
+          </label>
+
+          <label class="mu-toggle-row">
+            <div>
+              <strong style="color:#fbbf24">⚔️ 自動賣出戰力較低的裝備</strong>
+              <div class="mu-list-sub">比身上同欄位已裝備物品預估戰力低時自動賣出（空欄位不賣；戒指比對較弱那格）</div>
+            </div>
+            <input id="cfg-autosell-lowerpower" type="checkbox" ${sell.sellLowerPowerEquip ? 'checked' : ''} />
+          </label>
+
+          <label class="mu-toggle-row ${sell.sellLowerPowerEquip ? '' : 'dimmed'}">
+            <div>
+              <span style="color:#4ade80;font-weight:700">✨ 含戰力較低的卓越裝備</span>
+              <div class="mu-list-sub">僅在勾選上方選項時生效；仍保留 +7↑ 高強化與寶石／羽毛／寶盒等重要物品</div>
+            </div>
+            <input id="cfg-autosell-lowerpower-exc" type="checkbox" ${sell.sellLowerPowerEquip && sell.sellLowerPowerIncludeExcellent ? 'checked' : ''} ${sell.sellLowerPowerEquip ? '' : 'disabled'} />
           </label>
         </div>
 
@@ -3083,6 +3099,23 @@ export class PanelManager {
       const sellNoLuckEl = sellSec.querySelector('#cfg-autosell-noluckopt') as HTMLInputElement;
       sellNoLuckEl.addEventListener('change', () => {
         sell.sellNoLuckNoOptOnly = sellNoLuckEl.checked;
+        this.world.flushSave();
+        this.render();
+      });
+
+      const sellLowerPowerEl = sellSec.querySelector('#cfg-autosell-lowerpower') as HTMLInputElement;
+      sellLowerPowerEl.addEventListener('change', () => {
+        sell.sellLowerPowerEquip = sellLowerPowerEl.checked;
+        if (!sellLowerPowerEl.checked) {
+          sell.sellLowerPowerIncludeExcellent = false;
+        }
+        this.world.flushSave();
+        this.render();
+      });
+
+      const sellLowerPowerExcEl = sellSec.querySelector('#cfg-autosell-lowerpower-exc') as HTMLInputElement;
+      sellLowerPowerExcEl.addEventListener('change', () => {
+        sell.sellLowerPowerIncludeExcellent = sellLowerPowerExcEl.checked;
         this.world.flushSave();
         this.render();
       });

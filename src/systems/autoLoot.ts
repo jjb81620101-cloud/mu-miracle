@@ -9,6 +9,7 @@ import type {
   PlayerSaveData,
 } from '../types/game';
 import { getMaxInventorySlots } from './loot';
+import { estimateEquipmentPower, resolveDefaultComparisonSlot } from './stats';
 
 export interface LootDropLike {
   zen?: number;
@@ -43,6 +44,8 @@ export function createDefaultAutoSellConfig(): AutoSellConfig {
     sellLowTierEquip: false,
     maxSellTier: 2,
     sellNoLuckNoOptOnly: true,
+    sellLowerPowerEquip: false,
+    sellLowerPowerIncludeExcellent: false,
     protectRareItems: true,
   };
 }
@@ -157,6 +160,14 @@ export function normalizeAutoSettings(
         typeof rawSell.sellNoLuckNoOptOnly === 'boolean'
           ? rawSell.sellNoLuckNoOptOnly
           : def.autoSell.sellNoLuckNoOptOnly,
+      sellLowerPowerEquip:
+        typeof rawSell.sellLowerPowerEquip === 'boolean'
+          ? rawSell.sellLowerPowerEquip
+          : def.autoSell.sellLowerPowerEquip,
+      sellLowerPowerIncludeExcellent:
+        typeof rawSell.sellLowerPowerIncludeExcellent === 'boolean'
+          ? rawSell.sellLowerPowerIncludeExcellent
+          : def.autoSell.sellLowerPowerIncludeExcellent,
       protectRareItems:
         typeof rawSell.protectRareItems === 'boolean'
           ? rawSell.protectRareItems
@@ -345,19 +356,57 @@ export function isEquipmentItem(item: ItemInstance): boolean {
 }
 
 /**
+ * Returns true if `item` is equipment whose estimated combat power is strictly lower than
+ * the player's currently equipped item in the corresponding slot (or weaker equipped ring when both ring slots are full).
+ * Never returns true when the target slot is empty or for hard-protected items.
+ */
+export function isLowerPowerThanEquipped(
+  item: ItemInstance,
+  player: PlayerSaveData
+): boolean {
+  if (!isEquipmentItem(item)) return false;
+  if (isHardProtectedFromAutoSell(item)) return false;
+  const slot = resolveDefaultComparisonSlot(player, item);
+  if (!slot) return false;
+  const equipped = player.equipment[slot];
+  if (!equipped) return false;
+  return (
+    estimateEquipmentPower(item, player.level) <
+    estimateEquipmentPower(equipped, player.level)
+  );
+}
+
+/**
  * Evaluates whether an item matches the user's Auto-Sell rules while strictly respecting Safety Protection.
  */
 export function shouldAutoSellItem(
   item: ItemInstance,
-  config: AutoSellConfig
+  config: AutoSellConfig,
+  player?: PlayerSaveData
 ): boolean {
   if (!config.enabled) return false;
   if (!isEquipmentItem(item)) return false;
-  if (isProtectedFromAutoSell(item, config)) return false;
+  if (isHardProtectedFromAutoSell(item)) return false;
 
   const tpl = getItemTemplate(item.templateId);
   const isExcellent = item.excellentAffixes.length > 0;
   const hasLuckOrOpt = item.hasLuck || item.optionLevel > 0;
+
+  // Rule 3 (optional): Auto-sell equipment with lower estimated power than the currently equipped item
+  if (config.sellLowerPowerEquip && player) {
+    const protectedByEnh = config.protectRareItems && item.enhanceLevel >= 7;
+    const protectedByExc =
+      isExcellent && !config.sellLowerPowerIncludeExcellent;
+    if (
+      !protectedByEnh &&
+      !protectedByExc &&
+      isLowerPowerThanEquipped(item, player)
+    ) {
+      return true;
+    }
+  }
+
+  if (isProtectedFromAutoSell(item, config)) return false;
 
   // Even if protectRareItems is manually unlocked, white/low-tier rules never blindly sell excellent items
   if (isExcellent) return false;
@@ -415,7 +464,7 @@ export function canAcceptAutoPickup(
   if (
     autoSell.enabled &&
     autoSell.mode === 'on_pickup' &&
-    shouldAutoSellItem(drop.item, autoSell)
+    shouldAutoSellItem(drop.item, autoSell, player)
   ) {
     return true;
   }
@@ -434,7 +483,7 @@ export function canAcceptAutoPickup(
   if (
     autoSell.enabled &&
     autoSell.mode === 'bag_threshold' &&
-    player.inventory.some((i) => shouldAutoSellItem(i, autoSell))
+    player.inventory.some((i) => shouldAutoSellItem(i, autoSell, player))
   ) {
     return true;
   }
@@ -459,7 +508,7 @@ export function runAutoSellInventorySweep(
 
   for (let i = player.inventory.length - 1; i >= 0; i--) {
     const it = player.inventory[i];
-    if (shouldAutoSellItem(it, config)) {
+    if (shouldAutoSellItem(it, config, player)) {
       const val = computeItemSellValue(it);
       const tpl = getItemTemplate(it.templateId);
       player.inventory.splice(i, 1);

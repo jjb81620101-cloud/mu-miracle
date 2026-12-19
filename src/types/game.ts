@@ -412,6 +412,8 @@ export interface AutoSellConfig {
   sellLowTierEquip: boolean;
   maxSellTier: number; // 1..5
   sellNoLuckNoOptOnly: boolean;
+  sellLowerPowerEquip: boolean;
+  sellLowerPowerIncludeExcellent: boolean;
   protectRareItems: boolean; // default true: protects excellent, tier>=6, enhance>=7 (+ hard protection on jewels/feathers/books/boxes/tickets/quest/wings/pets/chaos weapons)
 }
 

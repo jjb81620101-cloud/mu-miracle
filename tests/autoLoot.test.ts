@@ -9,6 +9,7 @@ import {
   computeItemSellValue,
   createDefaultAutoSettings,
   isItemUsableByClass,
+  isLowerPowerThanEquipped,
   normalizeAutoSettings,
   runAutoSellInventorySweep,
   shouldAutoPickupDrop,
@@ -116,6 +117,8 @@ describe('Auto-Pickup Filtering, Auto-Sell Rules, Safety Protection & Persistenc
       sellLowTierEquip: true,
       maxSellTier: 5,
       sellNoLuckNoOptOnly: false,
+      sellLowerPowerEquip: false,
+      sellLowerPowerIncludeExcellent: false,
       protectRareItems: true,
     };
 
@@ -355,6 +358,8 @@ describe('Auto-Pickup Filtering, Auto-Sell Rules, Safety Protection & Persistenc
         sellLowTierEquip: true,
         maxSellTier: 99,
         sellNoLuckNoOptOnly: true,
+      sellLowerPowerEquip: false,
+      sellLowerPowerIncludeExcellent: false,
         protectRareItems: true,
       },
     });
@@ -591,5 +596,68 @@ describe('Auto-Pickup Filtering, Auto-Sell Rules, Safety Protection & Persistenc
     expect(world.pickupDrop(dkIdx, { fromAutoLoot: true })).toBe(false);
     expect(world.pickupDrop(dkIdx, { fromAutoLoot: false })).toBe(true);
     expect(player.inventory.some((i) => i.templateId === 'dk_set_3_helm')).toBe(true);
+  });
+
+  it('auto-sells equipment with lower combat power than equipped slot while keeping stronger items, empty slots, and +7↑ protected gear', () => {
+    const player = createNewPlayer('dw', '戰力自動賣出測試');
+    player.inventory = [];
+
+    // Equip a strong T4 +4 Excellent armor; leave helm empty
+    const equippedArmor = createItemInstance('dw_set_4_armor', {
+      enhanceLevel: 4,
+      hasLuck: true,
+      excellentAffixes: ['hp_pct_4', 'dmg_dec_4'],
+    });
+    player.equipment.armor = equippedArmor;
+    delete player.equipment.helm;
+
+    player.autoSettings.autoLoot = true;
+    player.autoSettings.autoSell = {
+      ...player.autoSettings.autoSell,
+      enabled: true,
+      mode: 'on_pickup',
+      sellNormalWhite: false,
+      sellLowTierEquip: false,
+      sellLowerPowerEquip: true,
+      sellLowerPowerIncludeExcellent: false,
+      protectRareItems: true,
+    };
+
+    const weakerWhiteArmor = createItemInstance('dw_set_2_armor', { hasLuck: true, optionLevel: 2 });
+    const weakerExcArmor = createItemInstance('dw_set_1_armor', { excellentAffixes: ['hp_pct_4'] });
+    const weakerExcHighEnh = createItemInstance('dw_set_1_armor', { enhanceLevel: 7, excellentAffixes: ['hp_pct_4'] });
+    const strongerArmor = createItemInstance('dw_set_6_armor', { enhanceLevel: 5, excellentAffixes: ['hp_pct_4', 'dmg_dec_4'] });
+    const emptySlotHelm = createItemInstance('dw_set_1_helm');
+
+    expect(isLowerPowerThanEquipped(weakerWhiteArmor, player)).toBe(true);
+    expect(isLowerPowerThanEquipped(weakerExcArmor, player)).toBe(true);
+    expect(isLowerPowerThanEquipped(strongerArmor, player)).toBe(false);
+    expect(isLowerPowerThanEquipped(emptySlotHelm, player)).toBe(false);
+
+    // With sellLowerPowerIncludeExcellent = false: weaker white/luck sells, weaker exc is kept, stronger & empty-slot kept
+    expect(shouldAutoSellItem(weakerWhiteArmor, player.autoSettings.autoSell, player)).toBe(true);
+    expect(shouldAutoSellItem(weakerExcArmor, player.autoSettings.autoSell, player)).toBe(false);
+    expect(shouldAutoSellItem(strongerArmor, player.autoSettings.autoSell, player)).toBe(false);
+    expect(shouldAutoSellItem(emptySlotHelm, player.autoSettings.autoSell, player)).toBe(false);
+
+    // With sellLowerPowerIncludeExcellent = true: weaker exc sells, but +7↑ remains protected and stronger/empty-slot kept
+    player.autoSettings.autoSell.sellLowerPowerIncludeExcellent = true;
+    expect(shouldAutoSellItem(weakerExcArmor, player.autoSettings.autoSell, player)).toBe(true);
+    expect(shouldAutoSellItem(weakerExcHighEnh, player.autoSettings.autoSell, player)).toBe(false);
+    expect(shouldAutoSellItem(strongerArmor, player.autoSettings.autoSell, player)).toBe(false);
+
+    // End-to-end GameWorld on_pickup test: weaker exc armor turns into Zen immediately, stronger armor enters bag
+    const startZen = player.zen;
+    const world = new GameWorld(player);
+    world.drops = [
+      { id: 9101, x: player.x + 12, y: player.y, item: weakerExcArmor, label: '低戰卓越鎧', beamColor: '#4ade80', beamStrength: 1.4, age: 0, maxAge: 40 },
+      { id: 9102, x: player.x + 16, y: player.y, item: strongerArmor, label: '高戰卓越鎧', beamColor: '#4ade80', beamStrength: 1.8, age: 0, maxAge: 40 },
+    ];
+    for (let i = 0; i < 6; i++) {
+      world.update(0.1);
+    }
+
+    expect(player.zen).toBe(startZen + computeItemSellValue(weakerExcArmor));
+    expect(player.inventory.map((i) => i.uid)).toEqual([strongerArmor.uid]);
   });
 });

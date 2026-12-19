@@ -68,11 +68,20 @@ export interface DevilSquareRankEntry {
   rank: number;
 }
 
+export interface DevilSquareWaveScaling {
+  wave: number;
+  statScale: number;
+  monsterLevel: number;
+  monsterCount: number;
+  hasBoss: boolean;
+  waveRewardMultiplier: number;
+}
+
 export interface DevilSquareRunState {
   tier: 1 | 2 | 3 | 4 | 5;
   spec: DungeonTierSpec;
-  wave: number; // 1..4
-  maxWaves: number;
+  wave: number; // 1..∞ (endless waves)
+  maxWaves: number; // 0 = unlimited / endless
   waveTimerSec: number;
   timeRemainingSec: number;
   elapsedSec: number;
@@ -352,6 +361,32 @@ export function getBloodCastleStageObjectiveText(run: BloodCastleRunState): {
 // Devil Square (惡魔廣場) — Multi-Wave Scoring & Local Simulated Ranking
 // ============================================================================
 
+/**
+ * Computes progressive monster strength, level, count, boss presence, and reward multiplier
+ * for endless Devil Square waves (wave 1..∞).
+ */
+export function getDevilSquareWaveScaling(
+  spec: DungeonTierSpec,
+  wave: number
+): DevilSquareWaveScaling {
+  const w = Math.max(1, Math.floor(wave));
+  const statScale = Number(
+    (spec.statScale * (1 + (w - 1) * 0.28 + Math.pow(w - 1, 1.35) * 0.06)).toFixed(3)
+  );
+  const monsterLevel = spec.monsterLevel + (w - 1) * 4;
+  const monsterCount = Math.min(16, 6 + w);
+  const hasBoss = w % 3 === 0;
+  const waveRewardMultiplier = Number((1 + (w - 1) * 0.25).toFixed(2));
+  return {
+    wave: w,
+    statScale,
+    monsterLevel,
+    monsterCount,
+    hasBoss,
+    waveRewardMultiplier,
+  };
+}
+
 export function createDevilSquareRun(
   tier: 1 | 2 | 3 | 4 | 5,
   returnMapId: MapId,
@@ -367,7 +402,7 @@ export function createDevilSquareRun(
     tier,
     spec,
     wave: 1,
-    maxWaves: 4,
+    maxWaves: 0, // 0 = endless (no wave limit)
     waveTimerSec: 0,
     timeRemainingSec: spec.timeLimitSec,
     elapsedSec: 0,
@@ -395,7 +430,7 @@ export function recordDevilSquareKill(
   if (run.settled) return 0;
   run.kills += 1;
   const tierMul = 1 + (run.tier - 1) * 0.55;
-  const waveMul = 1 + (run.wave - 1) * 0.35;
+  const waveMul = 1 + (run.wave - 1) * 0.4;
   const basePts = isBoss ? 650 : 120;
   const gained = Math.round(basePts * tierMul * waveMul);
   run.score += gained;
@@ -404,6 +439,7 @@ export function recordDevilSquareKill(
 
 /**
  * Advances Devil Square elapsed clock & deterministic local simulated competitor scores.
+ * Endless waves: spawns a new, stronger wave every 22s OR as soon as all current monsters are cleared.
  * Returns `{ shouldSpawnNextWave, timeExpired }`.
  */
 export function tickDevilSquareRun(
@@ -431,10 +467,11 @@ export function tickDevilSquareRun(
   }
 
   let shouldSpawnNextWave = false;
-  const waveInterval = run.spec.timeLimitSec / run.maxWaves; // 30s per wave
+  const waveInterval = 22; // Endless waves: new wave every 22s or early when cleared
+  const hasWaveLimit = run.maxWaves > 0;
   if (
-    run.wave < run.maxWaves &&
-    (run.waveTimerSec >= waveInterval || (aliveMonstersCount === 0 && run.waveTimerSec >= 4))
+    (!hasWaveLimit || run.wave < run.maxWaves) &&
+    (run.waveTimerSec >= waveInterval || (aliveMonstersCount === 0 && run.waveTimerSec >= 2.5))
   ) {
     run.wave += 1;
     run.waveTimerSec = 0;
@@ -495,25 +532,46 @@ export function settleDevilSquareRun(
   const playerEntry = rankings.find((r) => r.isPlayer)!;
   const rank = playerEntry.rank;
 
-  // Rank reward multiplier: #1 = 1.5x, #2 = 1.25x, #3 = 1.05x, #4-5 = 0.85x
+  // Rank multiplier (#1 = 1.5x..#4-5 = 0.85x) × Endless Wave multiplier (+25% per wave!)
   const rankMul = rank === 1 ? 1.5 : rank === 2 ? 1.25 : rank === 3 ? 1.05 : 0.85;
-  const expGained = Math.round(run.spec.rewardExp * rankMul + run.score * 0.8);
-  const zenGained = Math.round(run.spec.rewardZen * rankMul + run.score * 2);
+  const waveScaling = getDevilSquareWaveScaling(run.spec, run.wave);
+  const waveRewardMul = waveScaling.waveRewardMultiplier;
+  const expGained = Math.round(run.spec.rewardExp * rankMul * waveRewardMul + run.score * 0.9);
+  const zenGained = Math.round(run.spec.rewardZen * rankMul * waveRewardMul + run.score * 2.2);
   const lv = awardExperience(player, expGained);
   player.zen += zenGained;
 
   const itemsGranted: string[] = [];
-  const jewelCount = Math.max(1, Math.round(run.spec.rewardJewels * (rank <= 2 ? 1.2 : 0.8)));
+  const jewelWaveMul = 1 + (run.wave - 1) * 0.2;
+  const jewelCount = Math.max(
+    1,
+    Math.round(run.spec.rewardJewels * (rank <= 2 ? 1.2 : 0.85) * jewelWaveMul)
+  );
   addItemToInventory(player, createItemInstance('jewel_soul', { quantity: jewelCount }));
   itemsGranted.push(`靈魂寶石 ×${jewelCount}`);
-  addItemToInventory(player, createItemInstance('jewel_bless', { quantity: Math.max(1, Math.floor(jewelCount * 0.7)) }));
-  itemsGranted.push(`祝福寶石 ×${Math.max(1, Math.floor(jewelCount * 0.7))}`);
+  const blessCount = Math.max(1, Math.floor(jewelCount * 0.75));
+  addItemToInventory(player, createItemInstance('jewel_bless', { quantity: blessCount }));
+  itemsGranted.push(`祝福寶石 ×${blessCount}`);
 
-  // Top 2 finish earns a Box of Kundun matching Devil Square tier!
-  if (rank <= 2) {
-    const boxId = `box_kundun_${run.spec.rewardBoxTier}`;
-    addItemToInventory(player, createItemInstance(boxId, { quantity: 1 }));
-    itemsGranted.push(`🎁 昆頓寶盒 +${run.spec.rewardBoxTier} ×1`);
+  // High-wave milestone bonus jewels
+  if (run.wave >= 4) {
+    const lifeQty = Math.max(1, Math.floor(run.wave / 3));
+    addItemToInventory(player, createItemInstance('jewel_life', { quantity: lifeQty }));
+    itemsGranted.push(`生命寶石 ×${lifeQty}`);
+  }
+  if (run.wave >= 6) {
+    const creationQty = Math.max(1, Math.floor(run.wave / 5));
+    addItemToInventory(player, createItemInstance('jewel_creation', { quantity: creationQty }));
+    itemsGranted.push(`創造寶石 ×${creationQty}`);
+  }
+
+  // Top 2 finish OR reaching wave >= 4 earns Box of Kundun; wave >= 8 upgrades box tier & wave >= 10 grants x2!
+  if (rank <= 2 || run.wave >= 4) {
+    const effectiveBoxTier = Math.min(5, run.spec.rewardBoxTier + (run.wave >= 8 ? 1 : 0));
+    const boxQty = run.wave >= 10 ? 2 : 1;
+    const boxId = `box_kundun_${effectiveBoxTier}`;
+    addItemToInventory(player, createItemInstance(boxId, { quantity: boxQty }));
+    itemsGranted.push(`🎁 昆頓寶盒 +${effectiveBoxTier} ×${boxQty}`);
   }
 
   if (run.score > phase3.devilSquareBestScore) {
@@ -526,9 +584,9 @@ export function settleDevilSquareRun(
   const summary: InstanceRewardSummary = {
     kind: 'devil_square',
     tier: run.tier,
-    victory: rank <= 3,
-    title: `🔥 ${run.spec.label} 結算：第 ${rank} 名！`,
-    subtitle: `總積分 ${run.score.toLocaleString()} 分 · 擊殺 ${run.kills} 隻魔物（含本機模擬玩家排名）`,
+    victory: rank <= 3 || run.wave >= 4,
+    title: `🔥 ${run.spec.label} 結算：第 ${rank} 名（第 ${run.wave} 波）！`,
+    subtitle: `抵達第 ${run.wave} 波（波數獎勵 ×${waveRewardMul.toFixed(2)}）· 總積分 ${run.score.toLocaleString()} 分 · 擊殺 ${run.kills} 隻魔物（含本機模擬玩家排名）`,
     expGained,
     zenGained,
     levelsGained: lv.levelsGained,

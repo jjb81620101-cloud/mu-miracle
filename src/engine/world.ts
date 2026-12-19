@@ -50,6 +50,7 @@ import {
   checkAndConsumeDungeonTicket,
   createBloodCastleRun,
   createDevilSquareRun,
+  getDevilSquareWaveScaling,
   onBloodCastleCourtyardMonsterKilled,
   onBloodCastleGateBroken,
   onBloodCastleStatueShattered,
@@ -837,8 +838,8 @@ export class GameWorld {
     this.spawnDevilSquareWave(1);
     this.callbacks.onAnnouncement?.({
       kind: 'dungeon',
-      title: `🔥 已進入【${run.spec.label}】`,
-      body: '限時多波次怪物湧入！瘋狂擊殺累積積分，挑戰【本機模擬】排名第一！',
+      title: `🔥 已進入【${run.spec.label} · 無限波次】`,
+      body: '不設波數上限！清光即刷下一波，波數越高怪物越強、經驗／金幣／寶石與寶盒獎勵倍率越高！',
       mapId: 'devil_square',
     });
     this.markDirty();
@@ -847,25 +848,24 @@ export class GameWorld {
 
   spawnDevilSquareWave(wave: number): void {
     if (!this.devilSquare) return;
-    const scale = this.devilSquare.spec.statScale * (1 + (wave - 1) * 0.22);
-    const baseLv = this.devilSquare.spec.monsterLevel + (wave - 1) * 3;
-    const count = wave === 4 ? 7 : 6 + wave;
+    const scaling = getDevilSquareWaveScaling(this.devilSquare.spec, wave);
+    const count = scaling.monsterCount;
 
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2 + wave * 0.4;
-      const dist = i === 0 && wave === 4 ? 110 : 210 + (i % 3) * 70;
+      const dist = i === 0 && scaling.hasBoss ? 110 : 210 + (i % 3) * 70;
       const sx = 700 + Math.cos(a) * dist;
       const sy = 700 + Math.sin(a) * dist;
       const tplId =
-        wave === 4 && i === 0
+        scaling.hasBoss && i === 0
           ? 'ds_overlord'
           : wave >= 3 || i % 2 === 1
             ? 'ds_reaper'
             : 'ds_vanguard';
       this.spawnDynamicMonster(tplId, sx, sy, {
         eventTag: { kind: 'ds_wave', wave },
-        statScale: scale,
-        levelOverride: baseLv,
+        statScale: scaling.statScale,
+        levelOverride: scaling.monsterLevel,
         noRespawn: true,
         spotRadius: 420,
         aggroed: true,
@@ -874,10 +874,10 @@ export class GameWorld {
     }
 
     this.callbacks.onToast?.(
-      wave === 4
-        ? '👹 最終第 4 波：惡魔廣場領主率軍降臨！'
-        : `🔥 惡魔廣場第 ${wave} 波魔物湧入！`,
-      wave === 4 ? 'danger' : 'gold'
+      scaling.hasBoss
+        ? `👹 第 ${wave} 波【惡魔領主降臨】：強度 ×${scaling.statScale.toFixed(2)}｜獎勵 ×${scaling.waveRewardMultiplier.toFixed(2)}`
+        : `🔥 惡魔廣場第 ${wave} 波湧入（強度 ×${scaling.statScale.toFixed(2)}｜獎勵 ×${scaling.waveRewardMultiplier.toFixed(2)}）！`,
+      scaling.hasBoss ? 'danger' : 'gold'
     );
   }
 
@@ -2632,7 +2632,7 @@ export class GameWorld {
         fromAutoLoot &&
         autoSell.enabled &&
         autoSell.mode === 'on_pickup' &&
-        shouldAutoSellItem(drop.item, autoSell)
+        shouldAutoSellItem(drop.item, autoSell, this.player)
       ) {
         const sellValue = computeItemSellValue(drop.item);
         this.player.zen += sellValue;
