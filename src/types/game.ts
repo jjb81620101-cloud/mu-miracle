@@ -512,7 +512,9 @@ export interface Phase3ExtensionState {
   worldBossNextAt?: number;
   worldBossStates?: Record<string, WorldBossTimerRecord>;
   bloodCastleTierCleared: number;
+  bloodCastleBestSec?: number;
   devilSquareBestScore: number;
+  devilSquareBestWave?: number;
   devilSquareBestRank?: number;
   goldenKillsTotal?: number;
   worldBossKillsTotal?: number;

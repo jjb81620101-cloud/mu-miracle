@@ -288,8 +288,15 @@ export function settleBloodCastleRun(
   addItemToInventory(player, createItemInstance(boxId, { quantity: 1 }));
   itemsGranted.push(`🎁 昆頓寶盒 +${run.spec.rewardBoxTier} ×1`);
 
+  const clearSec = Math.max(1, Math.round(run.elapsedSec));
   if (run.tier > phase3.bloodCastleTierCleared) {
     phase3.bloodCastleTierCleared = run.tier;
+    phase3.bloodCastleBestSec = clearSec;
+  } else if (
+    run.tier === phase3.bloodCastleTierCleared &&
+    (!phase3.bloodCastleBestSec || clearSec < phase3.bloodCastleBestSec)
+  ) {
+    phase3.bloodCastleBestSec = clearSec;
   }
 
   const summary: InstanceRewardSummary = {
@@ -576,6 +583,9 @@ export function settleDevilSquareRun(
 
   if (run.score > phase3.devilSquareBestScore) {
     phase3.devilSquareBestScore = run.score;
+  }
+  if (run.wave > (phase3.devilSquareBestWave ?? 0)) {
+    phase3.devilSquareBestWave = run.wave;
   }
   if (!phase3.devilSquareBestRank || rank < phase3.devilSquareBestRank) {
     phase3.devilSquareBestRank = rank;

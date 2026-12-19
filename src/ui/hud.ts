@@ -65,6 +65,7 @@ export class GameHud {
   private cdBossEl!: HTMLElement;
   private cdDungeonEl!: HTMLElement;
   private cdDailyEl!: HTMLElement;
+  private cdOnlineEl!: HTMLElement;
   private instanceBannerEl!: HTMLElement;
   private announcementEl!: HTMLElement;
   private announcementTimer = 0;
@@ -117,6 +118,7 @@ export class GameHud {
         <button class="mu-cd-chip" id="cd-boss" title="世界 BOSS">👑 BOSS --:--</button>
         <button class="mu-cd-chip" id="cd-dungeon" title="血色城堡 / 惡魔廣場">🏰 副本 可入場</button>
         <button class="mu-cd-chip" id="cd-daily" title="每日任務">📜 每日 0/3</button>
+        <button class="mu-cd-chip online" id="cd-online" title="全服即時排行榜與在線玩家">🌐 全服榜 · 1人</button>
       </div>
       <div class="mu-instance-banner" id="hud-instance-banner" style="display:none"></div>
       <div class="mu-announcement-banner" id="hud-announcement" style="display:none"></div>
@@ -191,6 +193,7 @@ export class GameHud {
     this.cdBossEl = topWrap.querySelector('#cd-boss')!;
     this.cdDungeonEl = topWrap.querySelector('#cd-dungeon')!;
     this.cdDailyEl = topWrap.querySelector('#cd-daily')!;
+    this.cdOnlineEl = topWrap.querySelector('#cd-online')!;
     this.instanceBannerEl = topWrap.querySelector('#hud-instance-banner')!;
     this.announcementEl = topWrap.querySelector('#hud-announcement')!;
 
@@ -223,6 +226,7 @@ export class GameHud {
     this.cdBossEl.addEventListener('click', () => this.openEventsTab('hotspots'));
     this.cdDungeonEl.addEventListener('click', () => this.openEventsTab('blood_castle'));
     this.cdDailyEl.addEventListener('click', () => this.openEventsTab('daily'));
+    this.cdOnlineEl.addEventListener('click', () => this.panels.open('leaderboard'));
     bottom.querySelector('#nav-char')!.addEventListener('click', () => this.toggleModal('character'));
     bottom.querySelector('#nav-inv')!.addEventListener('click', () => this.toggleModal('inventory'));
     bottom.querySelector('#nav-enh')!.addEventListener('click', () => this.toggleModal('enhance'));
@@ -456,6 +460,12 @@ export class GameHud {
     this.cdDailyEl.classList.toggle('active-green', claimable > 0);
     this.cdDailyEl.textContent =
       claimable > 0 ? `📜 每日可領 (${claimable})` : `📜 每日 ${dailyDone}/${dailyTotal}`;
+
+    // 4.5. Online Global Leaderboard & Live Players chip
+    const onlineCount = this.world.online?.getOnlineCount() ?? 1;
+    const isLive = Boolean(this.world.online?.isRealtimeConnected);
+    this.cdOnlineEl.classList.toggle('active-green', isLive);
+    this.cdOnlineEl.textContent = `${isLive ? '🟢' : '🌐'} 全服榜 · ${onlineCount}人`;
 
     const badgeTotal = claimable + (summary.goldenActive ? 1 : 0);
     if (badgeTotal > 0) {

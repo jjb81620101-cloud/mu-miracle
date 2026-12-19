@@ -88,6 +88,7 @@ import {
   computeDerivedStats,
   getEquippedWeaponSkillId,
 } from '../systems/stats';
+import type { SupabaseOnlineService } from '../systems/supabaseOnline';
 import {
   WorldEventManager,
   type WorldEventAnnouncement,
@@ -201,6 +202,7 @@ export class GameWorld {
   // Phase 3 Active Dungeon Instances
   bloodCastle: BloodCastleRunState | null = null;
   devilSquare: DevilSquareRunState | null = null;
+  online: SupabaseOnlineService | null = null;
   // Phase 4 Active AI Party & Competitive Arenas
   aiParty: AiTeammateEntity[] = [];
   chaosCastle: ChaosCastleRunState | null = null;
@@ -833,6 +835,7 @@ export class GameWorld {
     const retY = this.bloodCastle.returnY;
     this.bloodCastle = null;
     this.changeMap(retMap, { bypassChecks: true, x: retX, y: retY });
+    this.syncOnlineScore(true);
     this.callbacks.onInstanceSettled?.(summary);
     this.callbacks.onToast?.(summary.title, 'gold');
     return true;
@@ -908,6 +911,17 @@ export class GameWorld {
     );
   }
 
+  syncOnlineScore(force = false): void {
+    if (!this.online) return;
+    void this.online.syncScore(
+      this.player,
+      this.derived,
+      this.worldEvents.phase3,
+      this.map.id,
+      force
+    );
+  }
+
   finishDevilSquareNow(): InstanceRewardSummary | null {
     if (!this.devilSquare || this.devilSquare.settled) return null;
     const run = this.devilSquare;
@@ -940,6 +954,7 @@ export class GameWorld {
     const retY = run.returnY;
     this.devilSquare = null;
     this.changeMap(retMap, { bypassChecks: true, x: retX, y: retY });
+    this.syncOnlineScore(true);
     this.callbacks.onInstanceSettled?.(summary);
     return summary;
   }
@@ -2880,6 +2895,18 @@ export class GameWorld {
           this.pickupDrop(i, { fromAutoLoot: true });
         }
       }
+    }
+
+    // Live Supabase online players interpolation & position broadcast
+    if (this.online) {
+      this.online.tick(dt);
+      this.online.broadcastPlayerState(
+        this.player,
+        this.map.id,
+        this.playerFacing,
+        this.playerMoving,
+        this.playerAttackAnim
+      );
     }
 
     // Ambient biome particles (Atlans bubbles, snow, embers, Icarus starlight)

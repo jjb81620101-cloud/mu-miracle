@@ -408,6 +408,26 @@ export class WorldRenderer {
       }
     }
 
+    // Live Online Multiplayer Remote Players on the same map (Supabase Realtime)
+    if (world.online) {
+      for (const rp of world.online.getRemotePlayersOnMap(world.map.id)) {
+        syncSimActor({
+          id: `online_${rp.id}`,
+          classId: rp.classId,
+          enhanceLevel: rp.enhanceLevel,
+          hasWings: rp.hasWings,
+          teamRingColor: '#22c55e',
+          x: rp.x,
+          y: rp.y,
+          facing: rp.facing,
+          moving: rp.moving,
+          animPhase: rp.animPhase,
+          attackAnim: rp.attackAnim,
+          hitFlash: 0,
+        });
+      }
+    }
+
     // Hide/cleanup inactive simulated hero rigs
     for (const [id, rig] of this.simHeroRigs) {
       if (!activeSimIds.has(id)) {
@@ -538,6 +558,21 @@ export class WorldRenderer {
       ctx.strokeText(lbl, pos.x, pos.y);
       ctx.fillStyle = '#7dd3fc';
       ctx.fillText(lbl, pos.x, pos.y);
+    }
+
+    // 1.55. Live Online Multiplayer Remote Player Nameplates (Supabase Realtime)
+    if (world.online) {
+      for (const rp of world.online.getRemotePlayersOnMap(world.map.id)) {
+        const pos = this.projectToScreen(rp.x * WORLD_SCALE, 2.75, rp.y * WORLD_SCALE, viewW, viewH);
+        if (!pos) continue;
+        ctx.font = 'bold 11px system-ui, sans-serif';
+        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+        const lbl = `🟢 ${rp.name} (Lv.${rp.level})`;
+        ctx.strokeText(lbl, pos.x, pos.y);
+        ctx.fillStyle = '#86efac';
+        ctx.fillText(lbl, pos.x, pos.y);
+      }
     }
 
     // 1.6. Phase 4 Chaos Castle AI Fighters HP Bars & Labels

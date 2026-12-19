@@ -3,6 +3,7 @@ import { AdaptiveQualityController } from './engine/quality';
 import { WorldRenderer } from './engine/renderer';
 import { GameWorld } from './engine/world';
 import { createNewPlayer, ThrottledSaveManager } from './systems/save';
+import { SupabaseOnlineService } from './systems/supabaseOnline';
 import type { ClassId, MapId, NpcDef } from './types/game';
 import { GameHud } from './ui/hud';
 import { mountLoginScreen } from './ui/loginScreen';
@@ -58,6 +59,7 @@ function bootstrap(): void {
     overlayCanvas!.style.height = `${viewH}px`;
   }
 
+  const onlineService = new SupabaseOnlineService();
   let hud: GameHud;
   let world = buildWorld(initialPlayer, loaded?.extensions?.phase3, loaded?.extensions?.phase4);
 
@@ -66,7 +68,7 @@ function bootstrap(): void {
     phase3State?: NonNullable<typeof loaded>['extensions']['phase3'],
     phase4State?: NonNullable<typeof loaded>['extensions']['phase4']
   ): GameWorld {
-    return new GameWorld(
+    const w = new GameWorld(
       playerData,
       saveManager,
       {
@@ -97,6 +99,8 @@ function bootstrap(): void {
       phase3State,
       phase4State
     );
+    w.online = onlineService;
+    return w;
   }
 
   function handleSwitchClass(classId: ClassId): void {
@@ -126,10 +130,22 @@ function bootstrap(): void {
         saveManager.flushNow(world.player);
         hud = new GameHud(uiRoot!, world, handleSwitchClass);
         bindDebugHandle();
+        onlineService.connectRealtime();
+        world.syncOnlineScore(true);
         hud.showToast(`⚔️ 歡迎【${fresh.name}】降臨勇者大陸！`, 'gold');
       },
     });
+  } else {
+    onlineService.connectRealtime();
+    world.syncOnlineScore(true);
   }
+
+  // Periodically sync hero level, combat power & dungeon records to Supabase global leaderboard
+  window.setInterval(() => {
+    if (!awaitingCharacterCreate) {
+      world.syncOnlineScore(false);
+    }
+  }, 35000);
 
   function bindDebugHandle(): void {
     window.__MU_APP__ = {
@@ -148,6 +164,7 @@ function bootstrap(): void {
 
   window.addEventListener('beforeunload', () => {
     if (!awaitingCharacterCreate) saveManager.flushNow(world.player);
+    onlineService.disconnect();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && !awaitingCharacterCreate) {

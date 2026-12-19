@@ -97,6 +97,11 @@ import {
   getItemEffectiveStats,
   resolveDefaultComparisonSlot,
 } from '../systems/stats';
+import {
+  computeHeroCombatPower,
+  type LeaderboardEntry,
+  type LeaderboardSortMode,
+} from '../systems/supabaseOnline';
 import { formatCountdownMs } from '../systems/worldEvents';
 import type {
   ClassId,
@@ -120,7 +125,8 @@ export type ModalType =
   | 'shop'
   | 'minimap'
   | 'priestess'
-  | 'auto_config';
+  | 'auto_config'
+  | 'leaderboard';
 
 export type ChaosTabType = ChaosRecipeCategory | 'enhance_high';
 export type EventsTabType =
@@ -166,6 +172,11 @@ export class PanelManager {
   eventsTab: EventsTabType = 'hotspots';
   socialTab: SocialTabType = 'party';
   autoConfigTab: AutoConfigTabType = 'loot_sell';
+  leaderboardTab: LeaderboardSortMode | 'online' = 'devil_square';
+  private leaderboardRows: LeaderboardEntry[] = [];
+  private leaderboardLoading = false;
+  private leaderboardError: string | null = null;
+  private leaderboardFetchedOnce = false;
   chatChannel: SimulatedChatChannel = 'world';
   instanceResult: InstanceRewardSummary | null = null;
   lastKundunReveal: string | null = null;
@@ -228,6 +239,7 @@ export class PanelManager {
       minimap: `🗺️ ${this.world.map.name} 全景小地圖（點擊尋路）`,
       priestess: '✨ 冰風谷祭司賽維娜 · 轉職聖殿',
       auto_config: '⚙️ 掛機拾取・自動賣出設定',
+      leaderboard: '🏆 全服即時排行榜 · 多人在線',
     };
 
     const backdrop = document.createElement('div');
@@ -289,6 +301,9 @@ export class PanelManager {
         break;
       case 'auto_config':
         this.renderAutoConfig(body);
+        break;
+      case 'leaderboard':
+        this.renderLeaderboard(body);
         break;
     }
 
@@ -2155,7 +2170,14 @@ export class PanelManager {
       this.chaosTab = 'ticket';
       this.open('chaos_goblin');
     });
-    dsShortcut.append(craftDsBtn);
+    const lbDsBtn = document.createElement('button');
+    lbDsBtn.className = 'mu-btn sm';
+    lbDsBtn.textContent = '🌐 全服惡魔廣場排行榜';
+    lbDsBtn.addEventListener('click', () => {
+      this.leaderboardTab = 'devil_square';
+      this.open('leaderboard');
+    });
+    dsShortcut.append(craftDsBtn, lbDsBtn);
     dsSec.append(dsShortcut);
 
     for (const spec of DEVIL_SQUARE_TIERS) {
@@ -3223,4 +3245,198 @@ export class PanelManager {
     if (bag) return { item: bag, equippedSlot: null };
     return null;
   }
+
+  private refreshLeaderboardFromCloud(mode: LeaderboardSortMode): void {
+    const online = this.world.online;
+    if (!online) return;
+    this.leaderboardLoading = true;
+    this.leaderboardError = null;
+    void online
+      .syncScore(
+        this.world.player,
+        this.world.derived,
+        this.world.worldEvents.phase3,
+        this.world.map.id,
+        true
+      )
+      .then(() => online.fetchLeaderboard(mode))
+      .then((res) => {
+        this.leaderboardLoading = false;
+        this.leaderboardFetchedOnce = true;
+        this.leaderboardRows = res.rows;
+        this.leaderboardError = res.ok ? null : (res.error ?? '讀取排行榜失敗');
+        if (this.activeModal === 'leaderboard') {
+          this.render();
+        }
+      });
+  }
+
+  private renderLeaderboard(body: HTMLElement): void {
+    const online = this.world.online;
+    const p = this.world.player;
+    const myPower = computeHeroCombatPower(p, this.world.derived);
+    const myWave = this.world.worldEvents.phase3.devilSquareBestWave ?? 0;
+    const myScore = this.world.worldEvents.phase3.devilSquareBestScore ?? 0;
+    const myBcTier = this.world.worldEvents.phase3.bloodCastleTierCleared ?? 0;
+    const myBcSec = this.world.worldEvents.phase3.bloodCastleBestSec;
+    const onlinePeers = online?.getOnlinePlayers() ?? [];
+    const onlineCount = online?.getOnlineCount() ?? 1;
+
+    if (!this.leaderboardFetchedOnce && !this.leaderboardLoading && this.leaderboardTab !== 'online') {
+      this.refreshLeaderboardFromCloud(this.leaderboardTab);
+    }
+
+    // Status & My Record banner
+    const mySec = document.createElement('div');
+    mySec.className = 'mu-section';
+    mySec.innerHTML = `
+      <div class="mu-section-title">
+        <span>${online?.isRealtimeConnected ? '🟢 已連線至全服多人在線頻道' : '🌐 雲端全服排行榜（Supabase）'}</span>
+        <span class="mu-zen-txt">目前在線：${onlineCount} 人</span>
+      </div>
+      <div class="mu-list-sub">
+        我的紀錄：<strong>${p.name}</strong> (Lv.${p.level} · 戰力 ${myPower.toLocaleString()}) ｜
+        惡魔廣場 <strong>第 ${myWave} 波 / ${myScore.toLocaleString()} 分</strong> ｜
+        血色城堡 <strong>${myBcTier > 0 ? `${myBcTier}階${myBcSec ? ` (${myBcSec}s)` : ''}` : '未通關'}</strong>
+      </div>
+      <div class="mu-card-actions" style="margin-top:6px">
+        <button class="mu-btn sm" id="btn-lb-sync">☁️ 立即上傳並刷新榜單</button>
+      </div>
+    `;
+    mySec.querySelector('#btn-lb-sync')?.addEventListener('click', () => {
+      const mode: LeaderboardSortMode =
+        this.leaderboardTab === 'online' ? 'devil_square' : this.leaderboardTab;
+      this.refreshLeaderboardFromCloud(mode);
+      this.render();
+      this.cb.onToast('☁️ 正在同步你的最新戰績至全服排行榜...', 'gold');
+    });
+    body.append(mySec);
+
+    // Tabs
+    const tabBar = document.createElement('div');
+    tabBar.className = 'mu-tab-bar';
+    const tabs: Array<{ id: LeaderboardSortMode | 'online'; label: string }> = [
+      { id: 'devil_square', label: '🔥 惡魔廣場' },
+      { id: 'blood_castle', label: '🏰 血色城堡' },
+      { id: 'power', label: '⚔️ 全服戰力' },
+      { id: 'online', label: `🟢 在線 (${onlineCount})` },
+    ];
+    for (const t of tabs) {
+      const btn = document.createElement('button');
+      btn.className = `mu-tab-btn ${this.leaderboardTab === t.id ? 'active' : ''}`;
+      btn.textContent = t.label;
+      btn.addEventListener('click', () => {
+        this.leaderboardTab = t.id;
+        if (t.id !== 'online') {
+          this.refreshLeaderboardFromCloud(t.id);
+        }
+        this.render();
+      });
+      tabBar.append(btn);
+    }
+    body.append(tabBar);
+
+    const listSec = document.createElement('div');
+    listSec.className = 'mu-section';
+
+    if (this.leaderboardTab === 'online') {
+      const mapNameOf = (mid: string) => MAPS[mid as keyof typeof MAPS]?.name ?? mid;
+      listSec.innerHTML = `
+        <div class="mu-section-title">
+          <span>🟢 目前在線真人玩家（同地圖可直接看到 3D 角色）</span>
+          <span class="mu-list-sub">${online?.isRealtimeConnected ? 'Realtime 即時連線中' : '連線中...'}</span>
+        </div>
+        <div class="mu-list-row" style="border-color:rgba(74,222,128,0.5)">
+          <div class="mu-list-info">
+            <strong style="color:#86efac">🟢 ${p.name}（你）</strong>
+            <span class="mu-list-sub">${getClassDisplayName(p.classId, p.jobTier)} · Lv.${p.level} · 戰力 ${myPower.toLocaleString()}</span>
+          </div>
+          <span class="mu-zen-txt">📍 ${mapNameOf(this.world.map.id)}</span>
+        </div>
+        ${
+          onlinePeers.length === 0
+            ? `<div class="mu-list-sub" style="padding:8px 2px">目前暫無其他玩家在線，把遊戲網址分享給朋友一起進入勇者大陸即可即時同框！</div>`
+            : onlinePeers
+                .map(
+                  (rp) => `
+                <div class="mu-list-row">
+                  <div class="mu-list-info">
+                    <strong style="color:#e2e8f0">🟢 ${rp.name}</strong>
+                    <span class="mu-list-sub">${rp.classLabel} · Lv.${rp.level}</span>
+                  </div>
+                  <span class="mu-list-sub">📍 ${mapNameOf(rp.mapId)}</span>
+                </div>`
+                )
+                .join('')
+        }
+      `;
+      body.append(listSec);
+      return;
+    }
+
+    if (this.leaderboardLoading && this.leaderboardRows.length === 0) {
+      listSec.innerHTML = `<div class="mu-list-sub" style="padding:12px 4px">⏳ 正在從 Supabase 載入全服排行榜...</div>`;
+      body.append(listSec);
+      return;
+    }
+
+    if (this.leaderboardError) {
+      listSec.innerHTML = `
+        <div class="mu-list-sub" style="color:#fca5a5;padding:6px 2px">
+          ⚠️ 無法讀取雲端排行榜（${this.leaderboardError}）。<br/>
+          若尚未在 Supabase 建立 <code>mu_leaderboard</code> 資料表，請至 Supabase SQL Editor 執行專案內附的 <code>supabase_setup.sql</code>。
+        </div>
+      `;
+      body.append(listSec);
+      return;
+    }
+
+    if (this.leaderboardRows.length === 0) {
+      listSec.innerHTML = `<div class="mu-list-sub" style="padding:10px 4px">尚無排行榜紀錄，點擊上方「☁️ 立即上傳並刷新榜單」成為全服第一名！</div>`;
+      body.append(listSec);
+      return;
+    }
+
+    const myClientId = online?.clientId;
+    const rowsHtml = this.leaderboardRows
+      .map((r, idx) => {
+        const rank = idx + 1;
+        const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
+        const isMe = r.player_id === myClientId;
+        const metricText =
+          this.leaderboardTab === 'devil_square'
+            ? `第 ${r.ds_best_wave} 波 · ${r.ds_best_score.toLocaleString()} 分`
+            : this.leaderboardTab === 'blood_castle'
+              ? r.bc_best_tier > 0
+                ? `${r.bc_best_tier} 階${r.bc_best_sec ? ` · ${r.bc_best_sec}秒` : ''}`
+                : '尚未通關'
+              : `戰力 ${r.combat_power.toLocaleString()}`;
+        return `
+          <div class="mu-list-row" style="${isMe ? 'border-color:rgba(250,204,21,0.7);background:rgba(234,179,8,0.12)' : ''}">
+            <div class="mu-list-info">
+              <strong style="color:${isMe ? '#fde047' : '#f8fafc'}">${medal} ${r.player_name}${isMe ? '（你）' : ''}</strong>
+              <span class="mu-list-sub">${r.class_label} · Lv.${r.level} · 戰力 ${r.combat_power.toLocaleString()}</span>
+            </div>
+            <strong class="mu-zen-txt" style="white-space:nowrap">${metricText}</strong>
+          </div>
+        `;
+      })
+      .join('');
+
+    listSec.innerHTML = `
+      <div class="mu-section-title">
+        <span>${
+          this.leaderboardTab === 'devil_square'
+            ? '🔥 全服惡魔廣場榜（波數／積分）'
+            : this.leaderboardTab === 'blood_castle'
+              ? '🏰 全服血色城堡榜（階數／速通）'
+              : '⚔️ 全服英雄戰力榜'
+        }</span>
+        <span class="mu-list-sub">共 ${this.leaderboardRows.length} 位玩家</span>
+      </div>
+      ${rowsHtml}
+    `;
+    body.append(listSec);
+  }
+
 }
