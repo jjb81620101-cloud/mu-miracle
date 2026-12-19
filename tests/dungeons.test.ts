@@ -184,7 +184,7 @@ describe('Phase 3: Blood Castle 4-Stage Objective Chain & Devil Square Multi-Wav
     const player = createNewPlayer('dw', '無限波實測');
     const world = new GameWorld(player);
     expect(world.enterDevilSquare(1).ok).toBe(true);
-    expect(world.devilSquare?.spec.timeLimitSec).toBeGreaterThanOrEqual(300);
+    expect(world.devilSquare?.spec.timeLimitSec).toBe(120);
 
     // Clear 6 consecutive waves inside GameWorld.update loop; must stay active and reach wave 7!
     for (let targetWave = 2; targetWave <= 7; targetWave++) {

@@ -229,7 +229,7 @@ export const DEVIL_SQUARE_TIERS: DungeonTierSpec[] = [
     rewardJewels: 2,
     rewardBoxTier: 1,
     bcClearTarget: 0,
-    timeLimitSec: 300,
+    timeLimitSec: 120,
   },
   {
     tier: 2,
@@ -243,7 +243,7 @@ export const DEVIL_SQUARE_TIERS: DungeonTierSpec[] = [
     rewardJewels: 3,
     rewardBoxTier: 2,
     bcClearTarget: 0,
-    timeLimitSec: 300,
+    timeLimitSec: 120,
   },
   {
     tier: 3,
@@ -257,7 +257,7 @@ export const DEVIL_SQUARE_TIERS: DungeonTierSpec[] = [
     rewardJewels: 4,
     rewardBoxTier: 3,
     bcClearTarget: 0,
-    timeLimitSec: 300,
+    timeLimitSec: 120,
   },
   {
     tier: 4,
@@ -271,7 +271,7 @@ export const DEVIL_SQUARE_TIERS: DungeonTierSpec[] = [
     rewardJewels: 5,
     rewardBoxTier: 4,
     bcClearTarget: 0,
-    timeLimitSec: 300,
+    timeLimitSec: 120,
   },
   {
     tier: 5,
@@ -285,7 +285,7 @@ export const DEVIL_SQUARE_TIERS: DungeonTierSpec[] = [
     rewardJewels: 6,
     rewardBoxTier: 5,
     bcClearTarget: 0,
-    timeLimitSec: 300,
+    timeLimitSec: 120,
   },
 ];
 
