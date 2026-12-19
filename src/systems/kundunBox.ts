@@ -69,20 +69,44 @@ export function openKundunBox(
     return { ok: false, boxTier: 1, rewards: [], zenBonus: 0, message: '此物品不是昆頓寶盒。' };
   }
 
-  // Ensure space for at least 2 new slots (gear + bonus jewel/feather)
+  const tier = boxTpl.kundunBoxTier;
+
+  // Pre-roll the stackable bonus jewel/feather so we calculate EXACT slot needs
+  // (if the bonus jewel/feather already exists in the bag, it stacks for 0 extra slots!)
+  let bonusId: string;
+  let bonusQty = 1;
+  const r = rng();
+  if (tier === 5) {
+    bonusId = r < 0.45 ? 'mat_condor_feather' : r < 0.78 ? 'jewel_creation' : 'jewel_soul';
+    bonusQty = bonusId === 'jewel_soul' ? 2 : 1;
+  } else if (tier === 4) {
+    bonusId = r < 0.4 ? 'mat_loch_feather' : r < 0.72 ? 'jewel_creation' : 'jewel_bless';
+    bonusQty = bonusId === 'jewel_bless' ? 2 : 1;
+  } else if (tier === 3) {
+    bonusId = r < 0.35 ? 'mat_loch_feather' : r < 0.68 ? 'jewel_chaos' : 'jewel_soul';
+  } else if (tier === 2) {
+    bonusId = r < 0.4 ? 'jewel_soul' : r < 0.75 ? 'jewel_life' : 'jewel_chaos';
+  } else {
+    bonusId = r < 0.5 ? 'jewel_bless' : r < 0.8 ? 'jewel_soul' : 'jewel_chaos';
+  }
+
   const maxSlots = getMaxInventorySlots(player.storagePagesUnlocked);
-  const slotsAfterConsume = player.inventory.length - (boxItem.quantity <= 1 ? 1 : 0);
-  if (slotsAfterConsume + 2 > maxSlots) {
+  const freedSlots = boxItem.quantity <= 1 ? 1 : 0;
+  const bonusStacksExisting = player.inventory.some((i) => i.templateId === bonusId);
+  const slotsNeeded = 1 + (bonusStacksExisting ? 0 : 1);
+  const projectedSlots = player.inventory.length - freedSlots + slotsNeeded;
+
+  if (projectedSlots > maxSlots) {
+    const shortage = projectedSlots - maxSlots;
     return {
       ok: false,
-      boxTier: boxTpl.kundunBoxTier,
+      boxTier: tier,
       rewards: [],
       zenBonus: 0,
-      message: '背包空間不足（至少需要 2 格空位才能開啟昆頓寶盒）！',
+      message: `背包空間不足（目前 ${player.inventory.length}/${maxSlots}，還差 ${shortage} 格空位；請先一鍵賣出多餘裝備或解鎖擴充倉）！`,
     };
   }
 
-  const tier = boxTpl.kundunBoxTier;
   // Consume 1 box
   boxItem.quantity -= 1;
   if (boxItem.quantity <= 0) {
@@ -120,23 +144,6 @@ export function openKundunBox(
   rewards.push(excGear);
 
   // 2. Guaranteed Bonus High-Tier Jewel or Feather Material
-  let bonusId: string;
-  let bonusQty = 1;
-  const r = rng();
-  if (tier === 5) {
-    bonusId = r < 0.45 ? 'mat_condor_feather' : r < 0.78 ? 'jewel_creation' : 'jewel_soul';
-    bonusQty = bonusId === 'jewel_soul' ? 2 : 1;
-  } else if (tier === 4) {
-    bonusId = r < 0.4 ? 'mat_loch_feather' : r < 0.72 ? 'jewel_creation' : 'jewel_bless';
-    bonusQty = bonusId === 'jewel_bless' ? 2 : 1;
-  } else if (tier === 3) {
-    bonusId = r < 0.35 ? 'mat_loch_feather' : r < 0.68 ? 'jewel_chaos' : 'jewel_soul';
-  } else if (tier === 2) {
-    bonusId = r < 0.4 ? 'jewel_soul' : r < 0.75 ? 'jewel_life' : 'jewel_chaos';
-  } else {
-    bonusId = r < 0.5 ? 'jewel_bless' : r < 0.8 ? 'jewel_soul' : 'jewel_chaos';
-  }
-
   const bonusItem = createItemInstance(bonusId, { quantity: bonusQty });
   addItemToInventory(player, bonusItem);
   rewards.push(bonusItem);

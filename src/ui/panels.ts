@@ -15,7 +15,12 @@ import {
   MAX_AI_TEAMMATES,
 } from '../systems/aiParty';
 import {
+  batchSellExcellentByTier,
+  batchSellNormalWhiteInBag,
   computeItemSellValue,
+  getSellableExcellentByTier,
+  isHardProtectedFromAutoSell,
+  isNormalWhiteEquipment,
   shouldAutoSellItem,
 } from '../systems/autoLoot';
 import { executeChaosRecipe, previewChaosRecipe } from '../systems/chaosMachine';
@@ -153,7 +158,9 @@ export class PanelManager {
   activeModal: ModalType = null;
   selectedItemUid: string | null = null;
   selectedCompareRingSlot: 'ring1' | 'ring2' | null = null;
-  selectedBagPage = 0; // 0 = main bag, 1..2 = expanded storage tabs
+  selectedBagPage = 0;
+  quickSellExcTier = 3;
+  quickSellProtectHighEnh = true; // 0 = main bag, 1..2 = expanded storage tabs
   enhanceTargetUid: string | null = null;
   chaosTab: ChaosTabType = 'wings';
   eventsTab: EventsTabType = 'hotspots';
@@ -591,6 +598,94 @@ export class PanelManager {
     }
     bagSec.append(tabRow);
 
+    // Quick One-Click Sell Bar: sell Excellent gear by tier (1..8) + one-click white gear sell
+    const excCandidates = getSellableExcellentByTier(p, this.quickSellExcTier, {
+      protectHighEnhance: this.quickSellProtectHighEnh,
+    });
+    const excEstZen = excCandidates.reduce((sum, it) => sum + computeItemSellValue(it), 0);
+    const whiteCandidates = p.inventory.filter(
+      (it) =>
+        isNormalWhiteEquipment(it) &&
+        !isHardProtectedFromAutoSell(it) &&
+        (!this.quickSellProtectHighEnh || it.enhanceLevel < 7)
+    );
+    const whiteEstZen = whiteCandidates.reduce((sum, it) => sum + computeItemSellValue(it), 0);
+
+    const quickSellBar = document.createElement('div');
+    quickSellBar.className = 'mu-quick-sell-bar';
+    quickSellBar.innerHTML = `
+      <div class="mu-quick-sell-row">
+        <select id="bag-sell-exc-tier" class="mu-tier-select" aria-label="選擇一鍵賣出卓越階級">
+          ${[1, 2, 3, 4, 5, 6, 7, 8]
+            .map(
+              (t) =>
+                `<option value="${t}" ${this.quickSellExcTier === t ? 'selected' : ''}>${
+                  t === 8 ? '全部卓越 (1~8階)' : `≤ 第 ${t} 階卓越`
+                }</option>`
+            )
+            .join('')}
+        </select>
+        <label class="mu-quick-sell-chk">
+          <input id="bag-sell-protect-enh" type="checkbox" ${this.quickSellProtectHighEnh ? 'checked' : ''} />
+          <span>保留 +7↑</span>
+        </label>
+      </div>
+      <div class="mu-quick-sell-actions">
+        <button type="button" class="mu-btn sm ${excCandidates.length > 0 ? 'gold-btn' : 'secondary'}" id="btn-bag-sell-exc" ${excCandidates.length === 0 ? 'disabled' : ''}>
+          ✨ 一鍵賣卓越 (${excCandidates.length}件${excEstZen > 0 ? ` / +${excEstZen.toLocaleString()} Zen` : ''})
+        </button>
+        <button type="button" class="mu-btn sm ${whiteCandidates.length > 0 ? 'danger' : 'secondary'}" id="btn-bag-sell-white" ${whiteCandidates.length === 0 ? 'disabled' : ''}>
+          ⚔️ 賣白裝 (${whiteCandidates.length}件${whiteEstZen > 0 ? ` / +${whiteEstZen.toLocaleString()}` : ''})
+        </button>
+      </div>
+    `;
+
+    quickSellBar.querySelector('#bag-sell-exc-tier')!.addEventListener('change', (ev) => {
+      this.quickSellExcTier = Number((ev.target as HTMLSelectElement).value) || 3;
+      this.render();
+    });
+    quickSellBar.querySelector('#bag-sell-protect-enh')!.addEventListener('change', (ev) => {
+      this.quickSellProtectHighEnh = (ev.target as HTMLInputElement).checked;
+      this.render();
+    });
+    quickSellBar.querySelector('#btn-bag-sell-exc')!.addEventListener('click', () => {
+      const res = batchSellExcellentByTier(p, this.quickSellExcTier, {
+        protectHighEnhance: this.quickSellProtectHighEnh,
+      });
+      if (res.soldCount > 0) {
+        if (this.selectedItemUid && !this.findItemByUid(this.selectedItemUid)) {
+          this.selectedItemUid = null;
+        }
+        this.lastKundunReveal = null;
+        this.world.flushSave();
+        this.cb.onRefresh();
+        this.cb.onToast(
+          `✨ 已一鍵賣出 ${res.soldCount} 件卓越裝備（≤第 ${this.quickSellExcTier} 階），獲得 ${res.earnedZen.toLocaleString()} Zen！`,
+          'gold'
+        );
+        this.render();
+      }
+    });
+    quickSellBar.querySelector('#btn-bag-sell-white')!.addEventListener('click', () => {
+      const res = batchSellNormalWhiteInBag(p, {
+        protectHighEnhance: this.quickSellProtectHighEnh,
+      });
+      if (res.soldCount > 0) {
+        if (this.selectedItemUid && !this.findItemByUid(this.selectedItemUid)) {
+          this.selectedItemUid = null;
+        }
+        this.lastKundunReveal = null;
+        this.world.flushSave();
+        this.cb.onRefresh();
+        this.cb.onToast(
+          `💰 已一鍵賣出 ${res.soldCount} 件普通白裝，獲得 ${res.earnedZen.toLocaleString()} Zen！`,
+          'gold'
+        );
+        this.render();
+      }
+    });
+    bagSec.append(quickSellBar);
+
     const bagGrid = document.createElement('div');
     bagGrid.className = 'mu-bag-grid';
     const startIdx = this.selectedBagPage * 24;
@@ -712,7 +807,7 @@ export class PanelManager {
         <div class="mu-item-card-title ${isExc ? 'exc' : ''}">${fullName}</div>
         ${powerBadgeHtml}
       </div>
-      <div class="mu-item-origin-tag">${equippedSlot ? '✓ 目前身上穿戴中' : isBagEquip ? '🎒 背包裝備（點擊下方穿戴可替換）' : '🎒 背包物品'}</div>
+      <div class="mu-item-origin-tag">${equippedSlot ? '✓ 目前身上穿戴中' : isBagEquip ? `🎒 背包裝備（第 ${tpl.tier} 階｜點擊下方穿戴可替換）` : '🎒 背包物品'}</div>
       <div class="mu-pill-row">
         ${isExc ? `<span class="mu-pill exc">${getExcellentRarityLabel(item.excellentAffixes.length)} (${item.excellentAffixes.length}詞條)</span>` : ''}
         ${item.hasSkill ? `<span class="mu-pill skill">★ 武器技能</span>` : ''}
@@ -749,6 +844,8 @@ export class PanelManager {
           this.world.triggerChaosForgeVfx(true);
           this.world.markDirty();
           this.cb.onRefresh();
+        } else {
+          this.lastKundunReveal = `⚠️ ${res.message}`;
         }
         this.cb.onToast(res.message, res.ok ? 'gold' : 'danger');
         this.render();
@@ -2716,6 +2813,13 @@ export class PanelManager {
         <div class="mu-loot-list ${auto.autoLoot ? '' : 'dimmed'}" id="cfg-loot-categories">
           <label class="mu-toggle-row">
             <div>
+              <span style="color:#f59e0b;font-weight:700">🛡️ 非本職業物品不拾取</span>
+              <div class="mu-list-sub">開啟後自動略過其他職業專屬裝備、技能書與翅膀；金幣、寶石、藥水、飾品等通用物品不受影響</div>
+            </div>
+            <input id="cfg-loot-ownclass" type="checkbox" ${filter.ownClassOnly ? 'checked' : ''} ${auto.autoLoot ? '' : 'disabled'} />
+          </label>
+          <label class="mu-toggle-row">
+            <div>
               <span style="color:#fde047;font-weight:700">🪙 金幣（Zen）</span>
             </div>
             <input id="cfg-loot-zen" type="checkbox" ${filter.zen ? 'checked' : ''} ${auto.autoLoot ? '' : 'disabled'} />
@@ -2782,6 +2886,7 @@ export class PanelManager {
 
       lootSec.querySelector('#btn-loot-all')!.addEventListener('click', () => {
         auto.autoLoot = true;
+        filter.ownClassOnly = false;
         filter.zen = true;
         filter.materials = true;
         filter.skillbooks = true;
@@ -2808,6 +2913,7 @@ export class PanelManager {
         this.render();
       });
 
+      bindFilter('#cfg-loot-ownclass', 'ownClassOnly');
       bindFilter('#cfg-loot-zen', 'zen');
       bindFilter('#cfg-loot-materials', 'materials');
       bindFilter('#cfg-loot-skillbooks', 'skillbooks');

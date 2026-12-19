@@ -392,6 +392,7 @@ export type AutoLootCategory =
   | 'potions';
 
 export interface AutoLootFilter {
+  ownClassOnly: boolean;
   zen: boolean;
   materials: boolean;
   skillbooks: boolean;

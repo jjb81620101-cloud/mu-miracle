@@ -1742,3 +1742,41 @@ body,
 .mu-toggle-row.dimmed {
   opacity: 0.48;
 }
+
+/* Inventory One-Click Sell Bar (Excellent by Tier + White Gear) */
+.mu-quick-sell-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  background: rgba(10, 15, 28, 0.78);
+  border: 1px solid rgba(212, 175, 55, 0.28);
+}
+
+.mu-quick-sell-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mu-quick-sell-chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: #cbd5e1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mu-quick-sell-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mu-quick-sell-actions .mu-btn {
+  flex: 1 1 auto;
+}

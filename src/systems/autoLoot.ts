@@ -4,6 +4,7 @@ import type {
   AutoLootFilter,
   AutoSellConfig,
   AutoSettings,
+  ClassId,
   ItemInstance,
   PlayerSaveData,
 } from '../types/game';
@@ -22,6 +23,7 @@ export interface AutoSellSweepResult {
 
 export function createDefaultLootFilter(): AutoLootFilter {
   return {
+    ownClassOnly: false,
     zen: true,
     materials: true,
     skillbooks: true,
@@ -91,6 +93,10 @@ export function normalizeAutoSettings(
     autoLoot: typeof raw.autoLoot === 'boolean' ? raw.autoLoot : def.autoLoot,
     autoBuff: typeof raw.autoBuff === 'boolean' ? raw.autoBuff : def.autoBuff,
     lootFilter: {
+      ownClassOnly:
+        typeof rawFilter.ownClassOnly === 'boolean'
+          ? rawFilter.ownClassOnly
+          : def.lootFilter.ownClassOnly,
       zen:
         typeof rawFilter.zen === 'boolean'
           ? rawFilter.zen
@@ -228,11 +234,43 @@ export function isNormalWhiteEquipment(item: ItemInstance): boolean {
   return item.excellentAffixes.length === 0;
 }
 
+/**
+ * Returns true if the item has no class restriction (universal items: jewels, materials,
+ * potions, boxes, tickets, rings/pendants, pets, quest relics) OR includes `playerClassId`.
+ */
+export function isItemUsableByClass(
+  item: ItemInstance,
+  playerClassId: ClassId
+): boolean {
+  const tpl = getItemTemplate(item.templateId);
+  const allowedClasses =
+    tpl.classes && tpl.classes.length > 0
+      ? tpl.classes
+      : tpl.req?.classes && tpl.req.classes.length > 0
+      ? tpl.req.classes
+      : undefined;
+  if (!allowedClasses) return true;
+  return allowedClasses.includes(playerClassId);
+}
+
 export function shouldAutoPickupDrop(
   drop: LootDropLike,
-  settings: AutoSettings
+  settings: AutoSettings,
+  playerClassId?: ClassId
 ): boolean {
   if (!settings.autoLoot) return false;
+
+  // Own-class filter: skip class-restricted equipment/skillbooks/wings not usable by the player's class
+  if (
+    settings.lootFilter.ownClassOnly &&
+    playerClassId &&
+    drop.item &&
+    drop.item.templateId !== 'quest_archangel_weapon' &&
+    !isItemUsableByClass(drop.item, playerClassId)
+  ) {
+    return false;
+  }
+
   const cat = classifyGroundDrop(drop);
   if (!cat) return false;
   if (cat === 'special') return true;
@@ -429,6 +467,97 @@ export function runAutoSellInventorySweep(
       soldCount += 1;
       soldItemNames.push(tpl.name);
     }
+  }
+
+  if (earnedZen > 0) {
+    player.zen += earnedZen;
+  }
+
+  return { soldCount, earnedZen, soldItemNames };
+}
+
+/**
+ * Returns unequipped Excellent equipment items in the player's inventory matching `tier <= maxTier`.
+ * Never includes hard-protected items (jewels, feathers, boxes, skillbooks, wings, pets, chaos weapons).
+ * By default (`protectHighEnhance: true`), spares items enhanced to +7 or higher.
+ */
+export function getSellableExcellentByTier(
+  player: PlayerSaveData,
+  maxTier: number,
+  options: { protectHighEnhance?: boolean } = {}
+): ItemInstance[] {
+  const tierCap = Math.max(1, Math.min(8, Math.round(maxTier)));
+  const protectHighEnhance = options.protectHighEnhance ?? true;
+  return player.inventory.filter((it) => {
+    if (!isEquipmentItem(it)) return false;
+    if (isHardProtectedFromAutoSell(it)) return false;
+    if (it.excellentAffixes.length === 0) return false;
+    if (protectHighEnhance && it.enhanceLevel >= 7) return false;
+    const tpl = getItemTemplate(it.templateId);
+    return tpl.tier <= tierCap;
+  });
+}
+
+/**
+ * One-click batch sell for unequipped Excellent equipment up to `maxTier` (1..8) in the bag.
+ */
+export function batchSellExcellentByTier(
+  player: PlayerSaveData,
+  maxTier: number,
+  options: { protectHighEnhance?: boolean } = {}
+): AutoSellSweepResult {
+  const targets = new Set(
+    getSellableExcellentByTier(player, maxTier, options).map((it) => it.uid)
+  );
+  if (targets.size === 0) {
+    return { soldCount: 0, earnedZen: 0, soldItemNames: [] };
+  }
+
+  let soldCount = 0;
+  let earnedZen = 0;
+  const soldItemNames: string[] = [];
+
+  for (let i = player.inventory.length - 1; i >= 0; i--) {
+    const it = player.inventory[i];
+    if (!targets.has(it.uid)) continue;
+    const val = computeItemSellValue(it);
+    const tpl = getItemTemplate(it.templateId);
+    player.inventory.splice(i, 1);
+    earnedZen += val;
+    soldCount += 1;
+    soldItemNames.push(`卓越 ${tpl.name}`);
+  }
+
+  if (earnedZen > 0) {
+    player.zen += earnedZen;
+  }
+
+  return { soldCount, earnedZen, soldItemNames };
+}
+
+/**
+ * One-click batch sell for all unequipped non-excellent white equipment in the bag.
+ */
+export function batchSellNormalWhiteInBag(
+  player: PlayerSaveData,
+  options: { protectHighEnhance?: boolean } = {}
+): AutoSellSweepResult {
+  const protectHighEnhance = options.protectHighEnhance ?? true;
+  let soldCount = 0;
+  let earnedZen = 0;
+  const soldItemNames: string[] = [];
+
+  for (let i = player.inventory.length - 1; i >= 0; i--) {
+    const it = player.inventory[i];
+    if (!isNormalWhiteEquipment(it)) continue;
+    if (isHardProtectedFromAutoSell(it)) continue;
+    if (protectHighEnhance && it.enhanceLevel >= 7) continue;
+    const val = computeItemSellValue(it);
+    const tpl = getItemTemplate(it.templateId);
+    player.inventory.splice(i, 1);
+    earnedZen += val;
+    soldCount += 1;
+    soldItemNames.push(tpl.name);
   }
 
   if (earnedZen > 0) {

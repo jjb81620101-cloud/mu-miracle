@@ -1,15 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { GameWorld } from '../src/engine/world';
 import {
+  batchSellExcellentByTier,
+  batchSellNormalWhiteInBag,
   canAcceptAutoPickup,
+  getSellableExcellentByTier,
   classifyGroundDrop,
   computeItemSellValue,
   createDefaultAutoSettings,
+  isItemUsableByClass,
   normalizeAutoSettings,
   runAutoSellInventorySweep,
   shouldAutoPickupDrop,
   shouldAutoSellItem,
 } from '../src/systems/autoLoot';
+import { openKundunBox } from '../src/systems/kundunBox';
 import { createItemInstance, getMaxInventorySlots } from '../src/systems/loot';
 import {
   createNewPlayer,
@@ -460,5 +465,131 @@ describe('Auto-Pickup Filtering, Auto-Sell Rules, Safety Protection & Persistenc
       world.update(0.05);
     }
     expect(player.inventory.some((i) => i.uid === plainWhite.uid)).toBe(true);
+  });
+
+  it('supports one-click batch selling of Excellent equipment by tier (1..8) with optional +7 protection', () => {
+    const player = createNewPlayer('dw', '卓越批量賣出測試');
+    player.inventory = [];
+
+    const excT1 = createItemInstance('dw_set_1_helm', { excellentAffixes: ['hp_pct_4'] });
+    const excT3 = createItemInstance('dw_set_3_armor', { excellentAffixes: ['dmg_dec_4'], enhanceLevel: 3 });
+    const excT3HighEnh = createItemInstance('dw_set_3_boots', { excellentAffixes: ['def_rate_10'], enhanceLevel: 7 });
+    const excT5 = createItemInstance('dw_set_5_armor', { excellentAffixes: ['hp_pct_4', 'dmg_dec_4'] });
+    const whiteT2 = createItemInstance('dw_set_2_helm');
+    const jewel = createItemInstance('jewel_bless', { quantity: 5 });
+    const box = createItemInstance('box_kundun_3');
+
+    player.inventory.push(excT1, excT3, excT3HighEnh, excT5, whiteT2, jewel, box);
+    const startZen = player.zen;
+
+    // Tier <= 3 with +7 protection: sells excT1 and excT3 only
+    const preview = getSellableExcellentByTier(player, 3, { protectHighEnhance: true });
+    expect(preview.map((i) => i.uid)).toEqual([excT1.uid, excT3.uid]);
+
+    const res1 = batchSellExcellentByTier(player, 3, { protectHighEnhance: true });
+    expect(res1.soldCount).toBe(2);
+    expect(res1.earnedZen).toBe(computeItemSellValue(excT1) + computeItemSellValue(excT3));
+    expect(player.zen).toBe(startZen + res1.earnedZen);
+    expect(player.inventory.some((i) => i.uid === excT3HighEnh.uid)).toBe(true);
+    expect(player.inventory.some((i) => i.uid === excT5.uid)).toBe(true);
+    expect(player.inventory.some((i) => i.uid === jewel.uid)).toBe(true);
+    expect(player.inventory.some((i) => i.uid === box.uid)).toBe(true);
+
+    // Tier <= 8 without +7 protection: sells remaining excT3HighEnh & excT5, still preserves white/jewel/box
+    const res2 = batchSellExcellentByTier(player, 8, { protectHighEnhance: false });
+    expect(res2.soldCount).toBe(2);
+    expect(player.inventory.map((i) => i.uid)).toEqual([whiteT2.uid, jewel.uid, box.uid]);
+
+    // One-click sell normal white in bag: sells whiteT2 only
+    const resWhite = batchSellNormalWhiteInBag(player);
+    expect(resWhite.soldCount).toBe(1);
+    expect(player.inventory.map((i) => i.uid)).toEqual([jewel.uid, box.uid]);
+  });
+
+  it('opens Kundun Box at 24/24 full bag when consuming the box frees 1 slot and bonus jewel stacks into existing stack', () => {
+    const player = createNewPlayer('dw', '滿包開寶盒測試');
+    player.inventory = [];
+
+    // Fill 24/24: 1x Kundun Box +3, 1x Jewel of Soul stack, 22x filler items
+    const box = createItemInstance('box_kundun_3', { quantity: 1 });
+    const soulStack = createItemInstance('jewel_soul', { quantity: 16 });
+    player.inventory.push(box, soulStack);
+    for (let i = 0; i < 22; i++) {
+      player.inventory.push(createItemInstance('dw_set_1_helm'));
+    }
+    expect(player.inventory.length).toBe(24);
+
+    // rng = 0.9 -> tier 3 bonus rolls 'jewel_soul', which stacks into existing soulStack (0 extra slots!)
+    const resOk = openKundunBox(player, box.uid, () => 0.9);
+    expect(resOk.ok).toBe(true);
+    expect(player.inventory.length).toBe(24);
+    expect(soulStack.quantity).toBe(17);
+
+    // Now test when bonus item is NOT in bag (rng = 0.1 -> mat_loch_feather) at 24/24: fails cleanly with exact shortage
+    const box2 = createItemInstance('box_kundun_3', { quantity: 1 });
+    player.inventory[23] = box2;
+    const resFail = openKundunBox(player, box2.uid, () => 0.1);
+    expect(resFail.ok).toBe(false);
+    expect(resFail.message).toContain('24/24');
+    expect(resFail.message).toContain('還差 1 格');
+  });
+
+  it('skips non-own-class equipment & skillbooks when ownClassOnly is enabled while keeping own-class & universal drops', () => {
+    const player = createNewPlayer('dw', '本職業拾取測試');
+    player.inventory = [];
+    player.autoSettings.autoLoot = true;
+    player.autoSettings.lootFilter.ownClassOnly = true;
+    player.autoSettings.lootFilter.normalEquip = true;
+    player.autoSettings.lootFilter.excellentEquip = true;
+    player.autoSettings.lootFilter.skillbooks = true;
+    player.autoSettings.lootFilter.materials = true;
+
+    const dkSword = createItemInstance('dk_set_3_helm', { excellentAffixes: ['exc_rate_10'] });
+    const dkArmor = createItemInstance('dk_set_2_armor');
+    const dkBook = createItemInstance('book_death_stab'); // dk only
+    const dwStaff = createItemInstance('dw_set_3_helm', { excellentAffixes: ['exc_rate_10'] });
+    const dwBook = createItemInstance('book_evil_spirits'); // dw & mg
+    const jewel = createItemInstance('jewel_bless'); // universal
+
+    expect(isItemUsableByClass(dkSword, 'dw')).toBe(false);
+    expect(isItemUsableByClass(dkBook, 'dw')).toBe(false);
+    expect(isItemUsableByClass(dwStaff, 'dw')).toBe(true);
+    expect(isItemUsableByClass(dwBook, 'dw')).toBe(true);
+    expect(isItemUsableByClass(dwBook, 'mg')).toBe(true);
+    expect(isItemUsableByClass(jewel, 'dw')).toBe(true);
+
+    expect(shouldAutoPickupDrop({ item: dkSword }, player.autoSettings, 'dw')).toBe(false);
+    expect(shouldAutoPickupDrop({ item: dkArmor }, player.autoSettings, 'dw')).toBe(false);
+    expect(shouldAutoPickupDrop({ item: dkBook }, player.autoSettings, 'dw')).toBe(false);
+    expect(shouldAutoPickupDrop({ item: dwStaff }, player.autoSettings, 'dw')).toBe(true);
+    expect(shouldAutoPickupDrop({ item: dwBook }, player.autoSettings, 'dw')).toBe(true);
+    expect(shouldAutoPickupDrop({ item: jewel }, player.autoSettings, 'dw')).toBe(true);
+    expect(shouldAutoPickupDrop({ zen: 500 }, player.autoSettings, 'dw')).toBe(true);
+
+    // End-to-end GameWorld check: off-class drops stay on ground under autoLoot, manual click still works
+    const world = new GameWorld(player);
+    world.drops = [
+      { id: 9001, x: player.x + 12, y: player.y, item: dkSword, label: 'DK卓越劍', beamColor: '#4ade80', beamStrength: 1.4, age: 0, maxAge: 40 },
+      { id: 9002, x: player.x + 14, y: player.y, item: dkBook, label: 'DK技能書', beamColor: '#22d3ee', beamStrength: 1.0, age: 0, maxAge: 40 },
+      { id: 9003, x: player.x + 16, y: player.y, item: dwStaff, label: 'DW卓越杖', beamColor: '#4ade80', beamStrength: 1.4, age: 0, maxAge: 40 },
+      { id: 9004, x: player.x + 18, y: player.y, item: jewel, label: '祝福寶石', beamColor: '#e879f9', beamStrength: 1.5, age: 0, maxAge: 40 },
+    ];
+
+    for (let i = 0; i < 6; i++) {
+      world.update(0.1);
+    }
+
+    const bagIds = player.inventory.map((i) => i.templateId);
+    expect(bagIds).toContain('dw_set_3_helm');
+    expect(bagIds).toContain('jewel_bless');
+    expect(bagIds).not.toContain('dk_set_3_helm');
+    expect(bagIds).not.toContain('book_death_stab');
+
+    // Manual pickup still succeeds if player explicitly clicks the off-class drop
+    const dkIdx = world.drops.findIndex((d) => d.id === 9001);
+    expect(dkIdx).toBeGreaterThanOrEqual(0);
+    expect(world.pickupDrop(dkIdx, { fromAutoLoot: true })).toBe(false);
+    expect(world.pickupDrop(dkIdx, { fromAutoLoot: false })).toBe(true);
+    expect(player.inventory.some((i) => i.templateId === 'dk_set_3_helm')).toBe(true);
   });
 });

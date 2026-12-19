@@ -2587,7 +2587,7 @@ export class GameWorld {
     if (
       fromAutoLoot &&
       drop.item?.templateId !== 'quest_archangel_weapon' &&
-      !shouldAutoPickupDrop(drop, this.player.autoSettings)
+      !shouldAutoPickupDrop(drop, this.player.autoSettings, this.player.classId)
     ) {
       return false;
     }
@@ -2844,7 +2844,7 @@ export class GameWorld {
 
       if (
         this.player.autoSettings.autoLoot &&
-        shouldAutoPickupDrop(d, this.player.autoSettings) &&
+        shouldAutoPickupDrop(d, this.player.autoSettings, this.player.classId) &&
         canAcceptAutoPickup(this.player, d)
       ) {
         const pickupRadius = 88;
@@ -3127,7 +3127,7 @@ export class GameWorld {
       let bestPriority = -1;
       let bestDistSq = 360 * 360;
       for (const d of this.drops) {
-        if (!shouldAutoPickupDrop(d, this.player.autoSettings)) continue;
+        if (!shouldAutoPickupDrop(d, this.player.autoSettings, this.player.classId)) continue;
         if (!canAcceptAutoPickup(this.player, d)) continue;
         const distSq = (d.x - this.player.x) ** 2 + (d.y - this.player.y) ** 2;
         if (distSq >= 360 * 360 || distSq <= 54 * 54) continue;
