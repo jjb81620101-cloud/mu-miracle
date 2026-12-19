@@ -58,6 +58,8 @@ export function createDefaultAutoSettings(): AutoSettings {
     mpThreshold: 0.35,
     autoLoot: true,
     autoBuff: true,
+    offlineHuntEnabled: true,
+    performanceMode: 'auto',
     lootFilter: createDefaultLootFilter(),
     autoSell: createDefaultAutoSellConfig(),
   };
@@ -95,6 +97,16 @@ export function normalizeAutoSettings(
         : def.mpThreshold,
     autoLoot: typeof raw.autoLoot === 'boolean' ? raw.autoLoot : def.autoLoot,
     autoBuff: typeof raw.autoBuff === 'boolean' ? raw.autoBuff : def.autoBuff,
+    offlineHuntEnabled:
+      typeof raw.offlineHuntEnabled === 'boolean'
+        ? raw.offlineHuntEnabled
+        : true,
+    performanceMode:
+      raw.performanceMode === 'power_saver' ||
+      raw.performanceMode === 'high' ||
+      raw.performanceMode === 'auto'
+        ? raw.performanceMode
+        : 'auto',
     lootFilter: {
       ownClassOnly:
         typeof rawFilter.ownClassOnly === 'boolean'

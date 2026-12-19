@@ -107,7 +107,7 @@ export class GameHud {
             <canvas id="hud-minimap-canvas" width="144" height="105"></canvas>
             <div class="mu-map-tag" id="hud-map-tag">勇者大陸</div>
           </button>
-          <div class="mu-fps-pill" id="hud-fps">60 FPS · 高</div>
+          <button class="mu-fps-pill" id="hud-fps" title="點擊切換：省電模式 / 高效能 / 自動" style="cursor:pointer;border:1px solid rgba(148,163,184,0.35)">60 FPS · 高</button>
         </div>
       </div>
       <div class="mu-marquee" id="hud-marquee-bar" role="button" title="點擊開啟本機模擬聊天與PK展示">
@@ -186,6 +186,22 @@ export class GameHud {
     this.heroZenEl = topWrap.querySelector('#hud-zen')!;
     this.partyChipEl = topWrap.querySelector('#hud-party-chip')!;
     this.fpsPillEl = topWrap.querySelector('#hud-fps')!;
+    this.fpsPillEl.addEventListener('click', () => {
+      const cur = this.world.quality.getMode();
+      const next = cur === 'power_saver' ? 'high' : cur === 'high' ? 'auto' : 'power_saver';
+      this.world.player.autoSettings.performanceMode = next;
+      this.world.quality.setMode(next, true);
+      this.world.flushSave();
+      this.syncNow();
+      this.showToast(
+        next === 'power_saver'
+          ? '🔋 已切換為【省電模式】（30 FPS・低耗電精簡特效）'
+          : next === 'high'
+            ? '⚡ 已切換為【高效能模式】（60 FPS・高畫質全開特效）'
+            : '🤖 已切換為【自動效能調節】',
+        next === 'power_saver' ? 'info' : 'gold'
+      );
+    });
     this.mapTagEl = topWrap.querySelector('#hud-map-tag')!;
     this.marqueeTextEl = topWrap.querySelector('#hud-marquee-text')!;
     this.miniCanvas = topWrap.querySelector('#hud-minimap-canvas')!;
@@ -362,12 +378,17 @@ export class GameHud {
       this.socialBadgeEl.style.display = 'none';
     }
 
+    const qMode = this.world.quality.getMode();
     const qTierLabel =
-      this.world.quality.getProfile().tier === 'high'
-        ? '高'
-        : this.world.quality.getProfile().tier === 'medium'
-          ? '中'
-          : '低';
+      qMode === 'power_saver'
+        ? '🔋省電'
+        : qMode === 'high'
+          ? '⚡高效能'
+          : this.world.quality.getProfile().tier === 'high'
+            ? '自動(高)'
+            : this.world.quality.getProfile().tier === 'medium'
+              ? '自動(中)'
+              : '自動(低)';
     this.fpsPillEl.textContent = `${this.world.quality.fps} FPS · ${qTierLabel}`;
 
     const hpPct = Math.max(0, Math.min(100, (p.hp / Math.max(1, d.maxHp)) * 100));

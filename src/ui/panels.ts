@@ -102,6 +102,11 @@ import {
   type LeaderboardEntry,
   type LeaderboardSortMode,
 } from '../systems/supabaseOnline';
+import {
+  estimateOfflineRates,
+  formatOfflineDuration,
+  type OfflineHuntSummary,
+} from '../systems/offlineHunt';
 import { formatCountdownMs } from '../systems/worldEvents';
 import type {
   ClassId,
@@ -126,7 +131,8 @@ export type ModalType =
   | 'minimap'
   | 'priestess'
   | 'auto_config'
-  | 'leaderboard';
+  | 'leaderboard'
+  | 'offline_reward';
 
 export type ChaosTabType = ChaosRecipeCategory | 'enhance_high';
 export type EventsTabType =
@@ -194,9 +200,16 @@ export class PanelManager {
     this.cb = cb;
   }
 
+  offlineReward: OfflineHuntSummary | null = null;
+
   openInstanceResult(summary: InstanceRewardSummary): void {
     this.instanceResult = summary;
     this.open('instance_result');
+  }
+
+  openOfflineReward(summary: OfflineHuntSummary): void {
+    this.offlineReward = summary;
+    this.open('offline_reward');
   }
 
   open(modal: ModalType): void {
@@ -240,6 +253,7 @@ export class PanelManager {
       priestess: '✨ 冰風谷祭司賽維娜 · 轉職聖殿',
       auto_config: '⚙️ 掛機拾取・自動賣出設定',
       leaderboard: '🏆 全服即時排行榜 · 多人在線',
+      offline_reward: '🌙 離線自動掛機收益結算',
     };
 
     const backdrop = document.createElement('div');
@@ -304,6 +318,9 @@ export class PanelManager {
         break;
       case 'leaderboard':
         this.renderLeaderboard(body);
+        break;
+      case 'offline_reward':
+        this.renderOfflineReward(body);
         break;
     }
 
@@ -3190,9 +3207,39 @@ export class PanelManager {
         <span>掛機自動施放輔助 Buff / 治療</span>
         <input id="cfg-autobuff" type="checkbox" ${auto.autoBuff ? 'checked' : ''} />
       </label>
+      <label class="mu-toggle-row master" style="margin-top:8px;border-color:rgba(129,140,248,0.45);background:rgba(49,46,129,0.22)">
+        <div>
+          <strong style="color:#c7d2fe">🌙 離線自動掛機（最長 12 小時）</strong>
+          <div class="mu-list-sub">關閉視窗或切到背景後仍持續於目前地圖自動刷怪，並套用您的拾取過濾與自動賣出規則，最多累計 12 小時收益</div>
+        </div>
+        <input id="cfg-offline-hunt" type="checkbox" ${auto.offlineHuntEnabled !== false ? 'checked' : ''} />
+      </label>
+      <div id="cfg-offline-est" class="mu-list-sub" style="margin-top:6px;padding:8px 10px;border-radius:8px;background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.2)"></div>
+      <div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(148,163,184,0.18)">
+        <div style="font-weight:700;font-size:13px;margin-bottom:6px;color:#f8fafc">🔋 畫面效能與省電模式</div>
+        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px">
+          <button class="mu-btn sm ${this.world.quality.getMode() === 'power_saver' ? 'success' : 'secondary'}" id="cfg-perf-saver">🔋 省電模式</button>
+          <button class="mu-btn sm ${this.world.quality.getMode() === 'high' ? '' : 'secondary'}" id="cfg-perf-high">⚡ 高效能</button>
+          <button class="mu-btn sm ${this.world.quality.getMode() === 'auto' ? '' : 'secondary'}" id="cfg-perf-auto">🤖 自動調節</button>
+        </div>
+        <div class="mu-list-sub" style="margin-top:6px">
+          ${this.world.quality.getMode() === 'power_saver'
+            ? '🔋 省電模式：鎖定 30 FPS、1.0x 解析度並關閉環境光影粒子，大幅降低手機發熱與耗電（不影響打怪與掛機收益）。'
+            : this.world.quality.getMode() === 'high'
+              ? '⚡ 高效能模式：鎖定 60 FPS、高解析度渲染並全開強化流光與戰鬥粒子特效。'
+              : '🤖 自動調節：依裝置當下幀率自動於高／中／低畫質間動態切換。'}
+        </div>
+      </div>
     `;
 
     body.append(sec);
+
+    const offlineEstEl = sec.querySelector('#cfg-offline-est') as HTMLElement;
+    const est = estimateOfflineRates(p, this.world.phase4.aiPartyMembers);
+    offlineEstEl.innerHTML =
+      auto.offlineHuntEnabled !== false
+        ? `📍 目前離線掛點：<strong>${est.mapName}・${est.spotName}</strong>｜預估每小時約 <strong>${est.killsPerHour.toLocaleString()}</strong> 隻怪、<strong>+${est.expPerHour.toLocaleString()}</strong> EXP${est.partyBonusPct > 0 ? `（含組隊 +${est.partyBonusPct}%）` : ''}、<strong>+${est.zenPerHour.toLocaleString()}</strong> Zen`
+        : '⏸️ 離線自動掛機目前已暫停，勾選上方開關即可於離開遊戲時自動累積最多 12 小時收益。';
 
     const autoHunt = sec.querySelector('#cfg-autohunt') as HTMLInputElement;
     const hpRange = sec.querySelector('#cfg-hp-range') as HTMLInputElement;
@@ -3232,6 +3279,114 @@ export class PanelManager {
     autoBuff.addEventListener('change', () => {
       auto.autoBuff = autoBuff.checked;
       this.world.flushSave();
+    });
+
+    const offlineHunt = sec.querySelector('#cfg-offline-hunt') as HTMLInputElement;
+    offlineHunt.addEventListener('change', () => {
+      auto.offlineHuntEnabled = offlineHunt.checked;
+      this.world.flushSave();
+      this.cb.onToast(
+        offlineHunt.checked
+          ? '🌙 已啟用離線自動掛機（上限 12 小時）'
+          : '已關閉離線自動掛機',
+        offlineHunt.checked ? 'gold' : 'info'
+      );
+      this.render();
+    });
+
+    const applyPerfMode = (mode: 'power_saver' | 'high' | 'auto') => {
+      auto.performanceMode = mode;
+      this.world.quality.setMode(mode, true);
+      this.world.flushSave();
+      this.cb.onRefresh();
+      this.cb.onToast(
+        mode === 'power_saver'
+          ? '🔋 已切換為【省電模式】（30 FPS・低耗電）'
+          : mode === 'high'
+            ? '⚡ 已切換為【高效能模式】（60 FPS・高畫質）'
+            : '🤖 已切換為【自動效能調節】',
+        mode === 'power_saver' ? 'info' : 'gold'
+      );
+      this.render();
+    };
+    sec.querySelector('#cfg-perf-saver')!.addEventListener('click', () => applyPerfMode('power_saver'));
+    sec.querySelector('#cfg-perf-high')!.addEventListener('click', () => applyPerfMode('high'));
+    sec.querySelector('#cfg-perf-auto')!.addEventListener('click', () => applyPerfMode('auto'));
+  }
+
+  private renderOfflineReward(body: HTMLElement): void {
+    const r = this.offlineReward;
+    if (!r) {
+      body.innerHTML = '<div class="mu-list-sub">目前沒有可顯示的離線掛機收益。</div>';
+      return;
+    }
+
+    const sec = document.createElement('div');
+    sec.className = 'mu-section';
+    const durationText = formatOfflineDuration(r.effectiveSec);
+    const capBadge = r.wasCapped
+      ? '<span class="mu-badge gold">已達 12 小時上限</span>'
+      : '<span class="mu-badge">最長 12 小時</span>';
+
+    const lootRowsHtml =
+      r.lootHighlights.length > 0
+        ? r.lootHighlights
+            .map((it) => {
+              const cls = it.isExcellent
+                ? 'color:#4ade80;font-weight:700'
+                : it.isRare
+                  ? 'color:#e879f9;font-weight:700'
+                  : 'color:#e2e8f0';
+              return `<div class="mu-list-item" style="padding:6px 10px">
+                <span style="${cls}">${it.name}</span>
+                <strong>x${it.quantity.toLocaleString()}</strong>
+              </div>`;
+            })
+            .join('')
+        : '<div class="mu-list-sub">本次離線未拾取額外道具（可於「掛機設定」調整拾取過濾）。</div>';
+
+    sec.innerHTML = `
+      <div class="mu-section-title">
+        <span>🗺️ ${r.mapName}・${r.spotName}</span>
+        ${capBadge}
+      </div>
+      <div class="mu-list-sub" style="margin-bottom:10px">
+        本次離線掛機結算時長：<strong style="color:#fde047">${durationText}</strong>${r.wasCapped ? `（實際離開 ${formatOfflineDuration(r.rawOfflineSec)}，依規則最多累計 12 小時）` : ''}${r.partyBonusPct > 0 ? `｜含 AI 組隊加成 +${r.partyBonusPct}%` : ''}
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px">
+        <div class="mu-list-item" style="flex-direction:column;align-items:flex-start;gap:2px">
+          <span class="mu-list-sub">⚔️ 擊殺怪物</span>
+          <strong style="font-size:16px;color:#f8fafc">${r.kills.toLocaleString()} 隻</strong>
+        </div>
+        <div class="mu-list-item" style="flex-direction:column;align-items:flex-start;gap:2px">
+          <span class="mu-list-sub">✨ 獲得經驗</span>
+          <strong style="font-size:16px;color:#38bdf8">+${r.expGained.toLocaleString()}</strong>
+          ${r.levelsGained > 0 ? `<span style="font-size:11px;color:#4ade80">升級 Lv.${r.levelBefore} → Lv.${r.levelAfter}（+${r.pointsGained} 屬性點）</span>` : ''}
+        </div>
+        <div class="mu-list-item" style="flex-direction:column;align-items:flex-start;gap:2px">
+          <span class="mu-list-sub">🪙 獲得金幣</span>
+          <strong style="font-size:16px;color:#fde047">+${r.totalZenGained.toLocaleString()} Zen</strong>
+          ${r.zenFromAutoSell > 0 ? `<span style="font-size:11px;color:#fbbf24">含自動賣出 ${r.autoSoldCount} 件 (+${r.zenFromAutoSell.toLocaleString()})</span>` : ''}
+        </div>
+        <div class="mu-list-item" style="flex-direction:column;align-items:flex-start;gap:2px">
+          <span class="mu-list-sub">🎒 入袋戰利品</span>
+          <strong style="font-size:16px;color:#e879f9">${r.bagItemsAdded.toLocaleString()} 個</strong>
+          ${r.bagFullSkippedCount > 0 ? `<span style="font-size:11px;color:#f87171">背包滿略過 ${r.bagFullSkippedCount} 件</span>` : ''}
+        </div>
+      </div>
+      <div class="mu-section-title" style="margin-top:4px"><span>💎 精選戰利品摘要</span></div>
+      <div style="display:flex;flex-direction:column;gap:4px;max-height:190px;overflow-y:auto;margin-bottom:12px">
+        ${lootRowsHtml}
+      </div>
+      <button class="mu-btn success" id="btn-claim-offline" style="width:100%">
+        ✅ 收益已入帳，繼續冒險
+      </button>
+    `;
+
+    body.append(sec);
+    sec.querySelector('#btn-claim-offline')!.addEventListener('click', () => {
+      this.close();
+      this.cb.onRefresh();
     });
   }
 

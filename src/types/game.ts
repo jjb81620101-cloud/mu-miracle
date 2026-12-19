@@ -417,6 +417,8 @@ export interface AutoSellConfig {
   protectRareItems: boolean; // default true: protects excellent, tier>=6, enhance>=7 (+ hard protection on jewels/feathers/books/boxes/tickets/quest/wings/pets/chaos weapons)
 }
 
+export type PerformanceMode = 'auto' | 'power_saver' | 'high';
+
 export interface AutoSettings {
   autoHunt: boolean;
   autoPotion: boolean;
@@ -424,6 +426,8 @@ export interface AutoSettings {
   mpThreshold: number; // 0.1..0.9
   autoLoot: boolean;
   autoBuff: boolean;
+  offlineHuntEnabled?: boolean;
+  performanceMode?: PerformanceMode;
   lootFilter: AutoLootFilter;
   autoSell: AutoSellConfig;
 }

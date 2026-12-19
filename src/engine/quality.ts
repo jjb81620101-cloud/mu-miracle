@@ -1,8 +1,11 @@
+import type { PerformanceMode } from '../types/game';
+
 export type QualityTier = 'high' | 'medium' | 'low';
 
 export interface QualityProfile {
   tier: QualityTier;
   maxDpr: number;
+  targetFps: number;
   particleBudgetRatio: number;
   enableCaustics: boolean;
   enableAmbientParticles: boolean;
@@ -13,6 +16,7 @@ const PROFILES: Record<QualityTier, QualityProfile> = {
   high: {
     tier: 'high',
     maxDpr: 1.75, // Capped strictly in 1.5–2 range per performance spec
+    targetFps: 60,
     particleBudgetRatio: 1.0,
     enableCaustics: true,
     enableAmbientParticles: true,
@@ -21,6 +25,7 @@ const PROFILES: Record<QualityTier, QualityProfile> = {
   medium: {
     tier: 'medium',
     maxDpr: 1.35,
+    targetFps: 60,
     particleBudgetRatio: 0.62,
     enableCaustics: true,
     enableAmbientParticles: true,
@@ -29,28 +34,48 @@ const PROFILES: Record<QualityTier, QualityProfile> = {
   low: {
     tier: 'low',
     maxDpr: 1.0,
-    particleBudgetRatio: 0.32,
+    targetFps: 30,
+    particleBudgetRatio: 0.25,
     enableCaustics: false,
     enableAmbientParticles: false,
-    glowDetail: 0.35,
+    glowDetail: 0.3,
   },
 };
 
 /**
- * Monitors rolling FPS and automatically degrades particle budget and canvas DPR
- * when framerate dips, guaranteeing smooth mobile gameplay.
+ * Monitors rolling FPS and supports manual Power Saver (30 FPS / 1.0x DPR / low FX),
+ * High Performance (60 FPS / 1.75x DPR / full FX), or Automatic adaptive scaling.
  */
 export class AdaptiveQualityController {
   private tier: QualityTier = 'high';
+  private mode: PerformanceMode = 'auto';
   private frameAccum = 0;
   private timeAccum = 0;
   private lowStreak = 0;
   private highStreak = 0;
   fps = 60;
-  private onTierChanged?: (profile: QualityProfile) => void;
+  private onTierChanged?: (profile: QualityProfile, isManual: boolean) => void;
 
-  constructor(onTierChanged?: (profile: QualityProfile) => void) {
+  constructor(onTierChanged?: (profile: QualityProfile, isManual: boolean) => void) {
     this.onTierChanged = onTierChanged;
+  }
+
+  getMode(): PerformanceMode {
+    return this.mode;
+  }
+
+  setMode(mode: PerformanceMode, notify = true): void {
+    this.mode = mode;
+    this.lowStreak = 0;
+    this.highStreak = 0;
+    if (mode === 'power_saver') {
+      this.tier = 'low';
+    } else if (mode === 'high') {
+      this.tier = 'high';
+    }
+    if (notify) {
+      this.onTierChanged?.(PROFILES[this.tier], true);
+    }
   }
 
   getProfile(): QualityProfile {
@@ -64,7 +89,7 @@ export class AdaptiveQualityController {
 
   recordFrame(realDtSeconds: number): boolean {
     // Ignore one-off stall frames (tab switch / map terrain cache build)
-    if (realDtSeconds <= 0 || realDtSeconds > 0.16) return false;
+    if (realDtSeconds <= 0 || realDtSeconds > 0.2) return false;
     this.frameAccum += 1;
     this.timeAccum += realDtSeconds;
 
@@ -73,6 +98,11 @@ export class AdaptiveQualityController {
     this.fps = Math.round(this.frameAccum / this.timeAccum);
     this.frameAccum = 0;
     this.timeAccum = 0;
+
+    // When manually locked to Power Saver or High Performance, never override user's choice
+    if (this.mode !== 'auto') {
+      return false;
+    }
 
     let changed = false;
     if (this.fps < 36) {
@@ -107,7 +137,7 @@ export class AdaptiveQualityController {
     }
 
     if (changed) {
-      this.onTierChanged?.(PROFILES[this.tier]);
+      this.onTierChanged?.(PROFILES[this.tier], false);
     }
     return changed;
   }

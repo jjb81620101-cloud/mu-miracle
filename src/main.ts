@@ -2,6 +2,7 @@ import './styles/main.css';
 import { AdaptiveQualityController } from './engine/quality';
 import { WorldRenderer } from './engine/renderer';
 import { GameWorld } from './engine/world';
+import { settleOfflineAutoHunt } from './systems/offlineHunt';
 import { createNewPlayer, ThrottledSaveManager } from './systems/save';
 import { SupabaseOnlineService } from './systems/supabaseOnline';
 import type { ClassId, MapId, NpcDef } from './types/game';
@@ -37,13 +38,16 @@ function bootstrap(): void {
   let viewH = window.innerHeight;
   let currentDpr = 1;
 
-  const quality = new AdaptiveQualityController((profile) => {
+  const quality = new AdaptiveQualityController((profile, isManual) => {
     resizeCanvas();
-    hud?.showToast(
-      `畫質自動調整：${profile.tier === 'high' ? '高畫質' : profile.tier === 'medium' ? '平衡流暢' : '極速省電'}`,
-      'info'
-    );
+    if (!isManual) {
+      hud?.showToast(
+        `畫質自動調整：${profile.tier === 'high' ? '高畫質' : profile.tier === 'medium' ? '平衡流暢' : '極速省電'}`,
+        'info'
+      );
+    }
   });
+  quality.setMode(initialPlayer.autoSettings.performanceMode ?? 'auto', false);
 
   const renderer = new WorldRenderer(canvas);
 
@@ -66,7 +70,7 @@ function bootstrap(): void {
   function buildWorld(
     playerData: typeof initialPlayer,
     phase3State?: NonNullable<typeof loaded>['extensions']['phase3'],
-    phase4State?: NonNullable<typeof loaded>['extensions']['phase4']
+    phase4?: NonNullable<typeof loaded>['extensions']['phase4']
   ): GameWorld {
     const w = new GameWorld(
       playerData,
@@ -97,7 +101,7 @@ function bootstrap(): void {
       },
       quality,
       phase3State,
-      phase4State
+      phase4
     );
     w.online = onlineService;
     return w;
@@ -136,6 +140,20 @@ function bootstrap(): void {
       },
     });
   } else {
+    const offlineSummary = loaded
+      ? settleOfflineAutoHunt(
+          world.player,
+          loaded.savedAt,
+          Date.now(),
+          world.phase4.aiPartyMembers
+        )
+      : null;
+    if (offlineSummary) {
+      world.recomputeStats();
+      saveManager.flushNow(world.player);
+      hud.syncNow();
+      hud.panels.openOfflineReward(offlineSummary);
+    }
     onlineService.connectRealtime();
     world.syncOnlineScore(true);
   }
@@ -166,9 +184,28 @@ function bootstrap(): void {
     if (!awaitingCharacterCreate) saveManager.flushNow(world.player);
     onlineService.disconnect();
   });
+  let hiddenAtMs: number | null = null;
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && !awaitingCharacterCreate) {
+    if (awaitingCharacterCreate) return;
+    if (document.visibilityState === 'hidden') {
+      hiddenAtMs = Date.now();
       saveManager.flushNow(world.player);
+    } else if (document.visibilityState === 'visible' && hiddenAtMs !== null) {
+      const awaySince = hiddenAtMs;
+      hiddenAtMs = null;
+      const offlineSummary = settleOfflineAutoHunt(
+        world.player,
+        awaySince,
+        Date.now(),
+        world.phase4.aiPartyMembers
+      );
+      if (offlineSummary) {
+        world.recomputeStats();
+        saveManager.flushNow(world.player);
+        world.syncOnlineScore(true);
+        hud.syncNow();
+        hud.panels.openOfflineReward(offlineSummary);
+      }
     }
   });
 
@@ -271,11 +308,18 @@ function bootstrap(): void {
     syncKeys();
   });
 
-  // Main 60fps Delta-Time Loop
+  // Main Delta-Time Loop (respects 30 FPS Power Saver cap or 60 FPS High Performance)
   let lastTime = performance.now();
 
   function frame(now: number): void {
-    const realDt = (now - lastTime) / 1000;
+    const elapsedMs = now - lastTime;
+    const targetFps = quality.getProfile().targetFps;
+    if (targetFps <= 30 && elapsedMs < 31) {
+      requestAnimationFrame(frame);
+      return;
+    }
+
+    const realDt = elapsedMs / 1000;
     lastTime = now;
 
     quality.recordFrame(realDt);
