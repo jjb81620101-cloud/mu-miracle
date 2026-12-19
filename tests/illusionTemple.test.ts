@@ -53,8 +53,14 @@ describe('Phase 4: Illusion Temple 3v3 Local Simulated Capture-the-Relic', () =>
     expect(itRun.blueScore).toBe(1);
     expect(itRun.relic.status).toBe('respawning');
 
-    // 3. Wait 2.1s -> Relic respawns on Center Pedestal
-    tickIllusionTempleRun(itRun, 2.2, {
+    // 3. Wait 2.01s -> Relic respawns on Center Pedestal (keep AI fighters slightly away to observe pedestal state)
+    for (const f of itRun.fighters) {
+      if (!f.isPlayerControlled) {
+        f.x = f.spawnX;
+        f.y = f.spawnY;
+      }
+    }
+    tickIllusionTempleRun(itRun, 2.01, {
       x: BLUE_ALTAR_POS.x,
       y: BLUE_ALTAR_POS.y,
       hp: world.derived.maxHp,

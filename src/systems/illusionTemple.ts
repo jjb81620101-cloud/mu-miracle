@@ -83,8 +83,8 @@ export function createIllusionTempleRun(
   returnY: number
 ): IllusionTempleRunState {
   const tier = (Math.min(5, Math.max(1, Math.ceil(player.level / 60))) as 1 | 2 | 3 | 4 | 5);
-  const aiHp = Math.max(260, Math.round(playerMaxHp * 0.95 + player.level * 12));
-  const aiAtk = Math.max(20, Math.round(16 + player.level * 2.5));
+  const aiHp = Math.max(420, Math.round(playerMaxHp * 1.3 + player.level * 26));
+  const aiAtk = Math.max(30, Math.round(24 + player.level * 4.0));
 
   const fighters: TempleFighter[] = [
     // Blue Team (聖光聯盟 — 3 combatants)
@@ -128,10 +128,10 @@ export function createIllusionTempleRun(
       spawnX: 360,
       spawnY: 430,
       facing: 0,
-      hp: Math.round(aiHp * 1.1),
-      maxHp: Math.round(aiHp * 1.1),
-      atk: aiAtk,
-      moveSpeed: 162,
+      hp: Math.round(aiHp * 1.15),
+      maxHp: Math.round(aiHp * 1.15),
+      atk: Math.round(aiAtk * 1.05),
+      moveSpeed: 172,
       alive: true,
       respawnTimer: 0,
       moving: false,
@@ -155,10 +155,10 @@ export function createIllusionTempleRun(
       spawnX: 360,
       spawnY: 670,
       facing: 0,
-      hp: aiHp,
-      maxHp: aiHp,
-      atk: aiAtk,
-      moveSpeed: 168,
+      hp: Math.round(aiHp * 1.08),
+      maxHp: Math.round(aiHp * 1.08),
+      atk: Math.round(aiAtk * 1.05),
+      moveSpeed: 176,
       alive: true,
       respawnTimer: 0,
       moving: false,
@@ -184,10 +184,10 @@ export function createIllusionTempleRun(
       spawnX: 1240,
       spawnY: 550,
       facing: Math.PI,
-      hp: aiHp,
-      maxHp: aiHp,
-      atk: aiAtk * 0.94,
-      moveSpeed: 158,
+      hp: Math.round(aiHp * 1.30),
+      maxHp: Math.round(aiHp * 1.30),
+      atk: Math.round(aiAtk * 1.24),
+      moveSpeed: 174,
       alive: true,
       respawnTimer: 0,
       moving: false,
@@ -211,10 +211,10 @@ export function createIllusionTempleRun(
       spawnX: 1220,
       spawnY: 430,
       facing: Math.PI,
-      hp: Math.round(aiHp * 0.9),
-      maxHp: Math.round(aiHp * 0.9),
-      atk: aiAtk * 0.95,
-      moveSpeed: 155,
+      hp: Math.round(aiHp * 1.18),
+      maxHp: Math.round(aiHp * 1.18),
+      atk: Math.round(aiAtk * 1.25),
+      moveSpeed: 170,
       alive: true,
       respawnTimer: 0,
       moving: false,
@@ -238,10 +238,10 @@ export function createIllusionTempleRun(
       spawnX: 1220,
       spawnY: 670,
       facing: Math.PI,
-      hp: Math.round(aiHp * 0.95),
-      maxHp: Math.round(aiHp * 0.95),
-      atk: aiAtk * 0.92,
-      moveSpeed: 156,
+      hp: Math.round(aiHp * 1.24),
+      maxHp: Math.round(aiHp * 1.24),
+      atk: Math.round(aiAtk * 1.20),
+      moveSpeed: 172,
       alive: true,
       respawnTimer: 0,
       moving: false,
@@ -479,7 +479,7 @@ function stepTempleFighterAi(
   if (combatTarget && (!isCarrier || Math.hypot(combatTarget.x - f.x, combatTarget.y - f.y) <= attackRange)) {
     const dist = Math.hypot(combatTarget.x - f.x, combatTarget.y - f.y);
     if (dist <= attackRange && f.skillCd <= 0) {
-      f.skillCd = 1.15;
+      f.skillCd = 0.9;
       f.attackAnim = 0.28;
       f.facing = Math.atan2(combatTarget.y - f.y, combatTarget.x - f.x);
       const dmg = Math.max(8, Math.round(f.atk * (0.9 + (f.animPhase % 0.3))));
@@ -488,7 +488,7 @@ function stepTempleFighterAi(
       const killed = combatTarget.hp <= 0;
       if (killed) {
         combatTarget.alive = false;
-        combatTarget.respawnTimer = 4.0;
+        combatTarget.respawnTimer = combatTarget.team === 'red' ? 3.4 : 4.2;
         f.kills += 1;
         if (run.relic.status === 'carried' && run.relic.carrierId === combatTarget.id) {
           run.relic.status = 'dropped';

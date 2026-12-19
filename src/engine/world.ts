@@ -1379,7 +1379,7 @@ export class GameWorld {
         // Retreat inward toward center (slightly slower for edge fighters so collapse can catch some!)
         const dx = CHAOS_CASTLE_CENTER_X - ai.x;
         const dy = CHAOS_CASTLE_CENTER_Y - ai.y;
-        const spd = 128;
+        const spd = 156;
         ai.x += (dx / Math.max(1, distCenter)) * spd * dt;
         ai.y += (dy / Math.max(1, distCenter)) * spd * dt;
         ai.facing = Math.atan2(dy, dx);
@@ -1413,8 +1413,8 @@ export class GameWorld {
       if (bestTarget.dist > atkRange) {
         const dx = bestTarget.x - ai.x;
         const dy = bestTarget.y - ai.y;
-        ai.x += (dx / Math.max(1, bestTarget.dist)) * 124 * dt;
-        ai.y += (dy / Math.max(1, bestTarget.dist)) * 124 * dt;
+        ai.x += (dx / Math.max(1, bestTarget.dist)) * 148 * dt;
+        ai.y += (dy / Math.max(1, bestTarget.dist)) * 148 * dt;
         ai.facing = Math.atan2(dy, dx);
         ai.moving = true;
         ai.animPhase += dt * 9;
@@ -1423,11 +1423,11 @@ export class GameWorld {
         ai.animPhase += dt * 2.4;
         ai.facing = Math.atan2(bestTarget.y - ai.y, bestTarget.x - ai.x);
         if (ai.skillCd <= 0) {
-          ai.skillCd = 1.45;
+          ai.skillCd = 1.05;
           ai.attackAnim = 0.28;
           this.spawnActorSkillVfx(ai.x, ai.y, bestTarget.x, bestTarget.y, ai.facing, skill);
           if (bestTarget.kind === 'player') {
-            const dmg = Math.max(4, Math.round(ai.atk * 0.55 - this.derived.defense * 0.22));
+            const dmg = Math.max(10, Math.round(ai.atk * 0.78 - this.derived.defense * 0.16));
             this.player.hp = Math.max(0, this.player.hp - dmg);
             this.playerHitFlash = 0.14;
             this.floatingTexts.spawn(this.player.x, this.player.y - 42, `-${dmg}`, 'player_hit');
@@ -1438,7 +1438,7 @@ export class GameWorld {
             }
           } else if (bestTarget.kind === 'ai') {
             const victim = bestTarget.ref as typeof ai;
-            const dmg = Math.max(12, Math.round(ai.atk * 0.85));
+            const dmg = Math.max(12, Math.round(ai.atk * 0.68));
             victim.hp = Math.max(0, victim.hp - dmg);
             victim.hitFlash = 0.14;
             if (victim.hp <= 0) {
@@ -1576,7 +1576,7 @@ export class GameWorld {
         skill
       );
       if (hit.victim.id === 'blue_player') {
-        const reduced = Math.max(4, Math.round(hit.damage * 0.55));
+        const reduced = Math.max(10, Math.round(hit.damage * 0.78));
         this.player.hp = Math.max(0, this.player.hp - reduced);
         this.playerHitFlash = 0.14;
         this.floatingTexts.spawn(this.player.x, this.player.y - 42, `-${reduced}`, 'player_hit');

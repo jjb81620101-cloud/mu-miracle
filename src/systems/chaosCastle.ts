@@ -96,8 +96,8 @@ export function createChaosCastleRun(
   returnY: number
 ): ChaosCastleRunState {
   const tier = (Math.min(5, Math.max(1, Math.ceil(playerLevel / 60))) as 1 | 2 | 3 | 4 | 5);
-  const aiHp = Math.max(240, Math.round(playerMaxHp * 0.85 + playerLevel * 12));
-  const aiAtk = Math.max(18, Math.round(14 + playerLevel * 2.4));
+  const aiHp = Math.max(420, Math.round(playerMaxHp * 1.35 + playerLevel * 28));
+  const aiAtk = Math.max(30, Math.round(24 + playerLevel * 4.2));
 
   const aiFighters: ChaosCastleAiFighter[] = CC_AI_PRESETS.map((p, idx) => {
     const angle = (idx / CC_AI_PRESETS.length) * Math.PI * 2 - Math.PI * 0.4;
