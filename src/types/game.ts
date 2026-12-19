@@ -428,6 +428,7 @@ export interface AutoSettings {
   autoBuff: boolean;
   offlineHuntEnabled?: boolean;
   performanceMode?: PerformanceMode;
+  useGlbModels?: boolean;
   lootFilter: AutoLootFilter;
   autoSell: AutoSellConfig;
 }

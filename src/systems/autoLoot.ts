@@ -60,6 +60,7 @@ export function createDefaultAutoSettings(): AutoSettings {
     autoBuff: true,
     offlineHuntEnabled: true,
     performanceMode: 'auto',
+    useGlbModels: true,
     lootFilter: createDefaultLootFilter(),
     autoSell: createDefaultAutoSellConfig(),
   };
@@ -107,6 +108,8 @@ export function normalizeAutoSettings(
       raw.performanceMode === 'auto'
         ? raw.performanceMode
         : 'auto',
+    useGlbModels:
+      typeof raw.useGlbModels === 'boolean' ? raw.useGlbModels : true,
     lootFilter: {
       ownClassOnly:
         typeof rawFilter.ownClassOnly === 'boolean'

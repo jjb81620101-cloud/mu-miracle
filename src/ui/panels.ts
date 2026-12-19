@@ -3230,6 +3230,13 @@ export class PanelManager {
               : '🤖 自動調節：依裝置當下幀率自動於高／中／低畫質間動態切換。'}
         </div>
       </div>
+      <label class="mu-toggle-row" style="margin-top:10px;border-color:rgba(250,204,21,0.38);background:rgba(120,53,15,0.18)">
+        <div>
+          <strong style="color:#fde68a">🧍 3D 骨骼模型（路線 A・英雄與怪物 .glb 渲染）</strong>
+          <div class="mu-list-sub">啟用真實骨骼動畫 3D 英雄（骨骼掛載 MU 武器／盾牌／翅膀）與全地圖怪物／Boss（關閉則切回經典程序化 3D 模型）</div>
+        </div>
+        <input id="cfg-use-glb" type="checkbox" ${auto.useGlbModels !== false ? 'checked' : ''} />
+      </label>
     `;
 
     body.append(sec);
@@ -3312,6 +3319,18 @@ export class PanelManager {
     sec.querySelector('#cfg-perf-saver')!.addEventListener('click', () => applyPerfMode('power_saver'));
     sec.querySelector('#cfg-perf-high')!.addEventListener('click', () => applyPerfMode('high'));
     sec.querySelector('#cfg-perf-auto')!.addEventListener('click', () => applyPerfMode('auto'));
+    const useGlbCb = sec.querySelector('#cfg-use-glb') as HTMLInputElement;
+    useGlbCb.addEventListener('change', () => {
+      auto.useGlbModels = useGlbCb.checked;
+      this.world.flushSave();
+      this.cb.onToast(
+        useGlbCb.checked
+          ? '🧍 已啟用【路線 A・3D 骨骼模型 (.glb)】'
+          : '🛡️ 已切回【經典程序化 MU 3D 盔甲】',
+        'gold'
+      );
+      this.render();
+    });
   }
 
   private renderOfflineReward(body: HTMLElement): void {

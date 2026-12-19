@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { MonsterTemplate } from '../../types/game';
+import { instantiateMonsterGlb, type MonsterGlbInstance } from './glbModelManager';
 import {
   getGlowSpriteTexture,
   getMonsterScaleTextures,
@@ -26,12 +27,25 @@ export interface MonsterRig {
     beamGroup?: THREE.Group;
   };
   heightOffset: number; // for projecting HP bar cleanly above head
+  // Route A: Skeletal .glb monster model support (with seamless procedural fallback)
+  template: MonsterTemplate;
+  glbRoot: THREE.Group;
+  glbEnabled: boolean;
+  glbRequested: boolean;
+  glbInstance: MonsterGlbInstance | null;
+  glbLoadToken: number;
+  glbMovingState: boolean;
+  glbDeathTriggered: boolean;
+  lastAnimTime: number;
 }
 
 export function createMonsterRig(tpl: MonsterTemplate): MonsterRig {
   const group = new THREE.Group();
   const body = new THREE.Group();
   group.add(body);
+  const glbRoot = new THREE.Group();
+  glbRoot.visible = false;
+  group.add(glbRoot);
 
   const useScales =
     tpl.bodyStyle === 'hydra' ||
@@ -903,7 +917,53 @@ export function createMonsterRig(tpl: MonsterTemplate): MonsterRig {
     baseEmissiveInt: tpl.isGolden ? 0.44 : tpl.isWorldBoss ? 0.34 : tpl.isBoss ? 0.28 : 0.06,
     animParts,
     heightOffset,
+    template: tpl,
+    glbRoot,
+    glbEnabled: false,
+    glbRequested: false,
+    glbInstance: null,
+    glbLoadToken: 0,
+    glbMovingState: false,
+    glbDeathTriggered: false,
+    lastAnimTime: 0,
   };
+}
+
+export function setMonsterRigUseGlb(rig: MonsterRig, enabled: boolean): void {
+  if (rig.glbEnabled === enabled && (enabled ? rig.glbRequested : true)) return;
+  rig.glbEnabled = enabled;
+
+  if (!enabled) {
+    rig.glbLoadToken++;
+    rig.glbRoot.visible = false;
+    rig.body.visible = true;
+    return;
+  }
+
+  if (rig.glbInstance) {
+    rig.glbRoot.visible = true;
+    rig.body.visible = false;
+    return;
+  }
+
+  rig.glbRequested = true;
+  const token = ++rig.glbLoadToken;
+  void instantiateMonsterGlb(rig.template).then((inst) => {
+    if (token !== rig.glbLoadToken || !rig.glbEnabled) return;
+    if (!inst) {
+      // Static structure (bc_gate / bc_statue) or offline: keep procedural MU sculpture
+      rig.glbRoot.visible = false;
+      rig.body.visible = true;
+      return;
+    }
+    rig.glbRoot.clear();
+    rig.glbInstance = inst;
+    rig.glbRoot.add(inst.wrapper);
+    rig.glbRoot.visible = true;
+    rig.body.visible = false;
+    rig.glbMovingState = false;
+    rig.glbDeathTriggered = false;
+  });
 }
 
 export function animateMonsterRig(
@@ -925,6 +985,12 @@ export function animateMonsterRig(
     rig.animParts.bossRune.rotation.z = -t * 1.1;
   }
 
+  const dt =
+    rig.lastAnimTime > 0
+      ? Math.min(0.05, Math.max(0.001, t - rig.lastAnimTime))
+      : 0.016;
+  rig.lastAnimTime = t;
+
   // Controlled crimson-amber hit flash (preserves 3D scale shading instead of flat whiteout!)
   if (hitFlash > 0) {
     rig.primaryMat.emissive.setHex(0xf97316);
@@ -934,6 +1000,54 @@ export function animateMonsterRig(
     rig.primaryMat.emissive.setHex(rig.baseEmissiveHex);
     rig.primaryMat.emissiveIntensity = rig.baseEmissiveInt;
     rig.body.position.z = 0;
+  }
+
+  // Route A: Drive skeletal .glb monster animation, hit-flash, flying bob & death collapse
+  if (rig.glbEnabled && rig.glbInstance) {
+    const inst = rig.glbInstance;
+    for (const mat of inst.materials) {
+      if (hitFlash > 0) {
+        mat.emissive.setHex(0xf97316);
+        mat.emissiveIntensity = 0.72;
+      } else {
+        mat.emissive.setHex(rig.baseEmissiveHex);
+        mat.emissiveIntensity = rig.baseEmissiveInt;
+      }
+    }
+    rig.glbRoot.position.z = hitFlash > 0 ? -0.18 * (hitFlash / 0.16) : 0;
+
+    if (deathAnim > 0) {
+      if (inst.actions.death && !rig.glbDeathTriggered) {
+        rig.glbDeathTriggered = true;
+        inst.actions.death.reset().setLoop(THREE.LoopOnce, 1).play();
+        inst.actions.death.clampWhenFinished = true;
+      }
+      inst.mixer.update(dt);
+      rig.glbRoot.rotation.x = inst.actions.death ? 0 : -deathAnim * 1.35;
+      rig.glbRoot.position.y = -deathAnim * 0.4;
+      const shrink = Math.max(0.01, 1 - Math.max(0, (deathAnim - 0.55) / 0.45));
+      rig.glbRoot.scale.y = shrink;
+      if (rig.animParts.beamGroup) rig.animParts.beamGroup.visible = false;
+      return;
+    } else {
+      rig.glbDeathTriggered = false;
+      rig.glbRoot.rotation.x = 0;
+      rig.glbRoot.scale.y = 1;
+      rig.glbRoot.position.y = inst.isFlying ? Math.sin(t * 4.5 + animPhase * 0.3) * 0.18 : 0;
+
+      if (inst.actions.move && inst.actions.idle && inst.actions.move !== inst.actions.idle) {
+        if (isMoving !== rig.glbMovingState) {
+          rig.glbMovingState = isMoving;
+          const fromAct = isMoving ? inst.actions.idle : inst.actions.move;
+          const toAct = isMoving ? inst.actions.move : inst.actions.idle;
+          toAct.reset().fadeIn(0.18).play();
+          fromAct.fadeOut(0.18);
+        }
+      } else if (inst.actions.idle) {
+        inst.actions.idle.timeScale = isMoving ? 1.45 : 0.78;
+      }
+      inst.mixer.update(dt);
+    }
   }
 
   // Smooth 3D Death collapse / dissolve

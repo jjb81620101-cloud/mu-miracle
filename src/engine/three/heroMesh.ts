@@ -4,6 +4,7 @@ import { getGlowTier } from '../../data/enhancement';
 import { getItemTemplate } from '../../data/items';
 import type { ClassId, NpcDef, PetKind, PlayerSaveData } from '../../types/game';
 import { createPetRig, type PetRig3D } from './petMesh';
+import { instantiateHeroGlb, type HeroGlbInstance } from './glbModelManager';
 import {
   getForgedArmorTextures,
   getGlowSpriteTexture,
@@ -52,6 +53,17 @@ export class HeroRig {
   private lastAppearanceKey = '';
   private baseArmorEmissive = new THREE.Color(0x000000);
   private baseArmorEmissiveInt = 0;
+
+  // Route A: Real skeletal .glb 3D model integration (with seamless procedural fallback)
+  private readonly glbRoot = new THREE.Group();
+  private glbEnabled = true;
+  private glbInstance: HeroGlbInstance | null = null;
+  private glbRequestedClass: ClassId | null = null;
+  private glbLoadToken = 0;
+  private glbMovingState = false;
+  private lastAnimTime = 0;
+  private glbTintColor = new THREE.Color(0x8a3014);
+  private glbHasSpecialGlow = false;
 
   constructor() {
     const armorTex = getForgedArmorTextures();
@@ -118,6 +130,8 @@ export class HeroRig {
     const darkClothMat = new THREE.MeshStandardMaterial({ color: 0x1a1e2e, roughness: 0.78, metalness: 0.15 });
 
     this.group.add(this.bodyPivot);
+    this.glbRoot.visible = false;
+    this.group.add(this.glbRoot);
 
     // === LEGS (Proportioned Thighs + Armored Greaves + Sabatons) ===
     const buildLeg = (pivot: THREE.Group, xOff: number) => {
@@ -859,6 +873,128 @@ export class HeroRig {
     this.shieldSocket.add(plate, crossV, crossH, boss);
   }
 
+  setUseGlbModel(enabled: boolean): void {
+    if (this.glbEnabled === enabled) return;
+    this.glbEnabled = enabled;
+    if (!enabled) {
+      this.glbLoadToken++;
+      this.glbRoot.visible = false;
+      this.bodyPivot.visible = true;
+      this.restoreSocketsToProcedural();
+    } else if (this.glbInstance) {
+      this.glbRoot.visible = true;
+      this.bodyPivot.visible = false;
+      this.attachSocketsToGlb(this.glbInstance);
+      this.syncGlbMaterials();
+    } else if (this.glbRequestedClass) {
+      this.requestGlbModel(this.glbRequestedClass);
+    }
+  }
+
+  private requestGlbModel(classId: ClassId): void {
+    if (!this.glbEnabled) return;
+    if (this.glbRequestedClass === classId && this.glbInstance) {
+      this.syncGlbMaterials();
+      return;
+    }
+    this.glbRequestedClass = classId;
+    const token = ++this.glbLoadToken;
+
+    void instantiateHeroGlb(classId).then((inst) => {
+      if (token !== this.glbLoadToken || !this.glbEnabled) return;
+      if (!inst) {
+        // Offline or load failed: stay cleanly on upgraded procedural MU hero
+        this.glbRoot.visible = false;
+        this.bodyPivot.visible = true;
+        return;
+      }
+      this.glbRoot.clear();
+      this.glbInstance = inst;
+      this.glbRoot.add(inst.wrapper);
+      this.glbRoot.visible = true;
+      this.bodyPivot.visible = false;
+      this.glbMovingState = false;
+      this.attachSocketsToGlb(inst);
+      this.syncGlbMaterials();
+    });
+  }
+
+  private attachSocketsToGlb(inst: HeroGlbInstance): void {
+    const s = inst.boneScaleComp;
+
+    if (inst.bones.rightHand) {
+      inst.bones.rightHand.add(this.weaponSocket);
+      this.weaponSocket.scale.setScalar(s * 0.92);
+      this.weaponSocket.position.set(0, 0.08 * s, 0.02 * s);
+      this.weaponSocket.rotation.set(Math.PI * 0.45, 0, -Math.PI * 0.12);
+    } else {
+      this.glbRoot.add(this.weaponSocket);
+      this.weaponSocket.scale.setScalar(1);
+      this.weaponSocket.position.set(0.38, 0.96, 0.2);
+      this.weaponSocket.rotation.set(0, 0, 0);
+    }
+
+    if (inst.bones.leftHand) {
+      inst.bones.leftHand.add(this.shieldSocket);
+      this.shieldSocket.scale.setScalar(s * 0.88);
+      this.shieldSocket.position.set(0, 0.04 * s, 0.04 * s);
+      this.shieldSocket.rotation.set(0, Math.PI * 0.5, 0);
+    } else {
+      this.glbRoot.add(this.shieldSocket);
+      this.shieldSocket.scale.setScalar(1);
+      this.shieldSocket.position.set(-0.38, 0.98, 0.14);
+      this.shieldSocket.rotation.set(0, 0, 0);
+    }
+
+    if (inst.bones.spine) {
+      inst.bones.spine.add(this.wingsGroup);
+      this.wingsGroup.position.set(0, 0.12 * s, -0.18 * s);
+      this.wingsGroup.rotation.set(0, 0, 0);
+    } else {
+      this.glbRoot.add(this.wingsGroup);
+      this.wingsGroup.position.set(0, 1.44, -0.22);
+      this.wingsGroup.rotation.set(0, 0, 0);
+    }
+  }
+
+  private restoreSocketsToProcedural(): void {
+    this.rightArm.add(this.weaponSocket);
+    this.weaponSocket.position.set(0, -0.60, 0.10);
+    this.weaponSocket.rotation.set(0, 0, 0);
+    this.weaponSocket.scale.setScalar(1);
+
+    this.leftArm.add(this.shieldSocket);
+    this.shieldSocket.position.set(0, -0.60, 0.10);
+    this.shieldSocket.rotation.set(0, 0, 0);
+    this.shieldSocket.scale.setScalar(1);
+
+    this.torsoGroup.add(this.wingsGroup);
+    this.wingsGroup.position.set(0, 0.44, -0.22);
+    this.wingsGroup.rotation.set(0, 0, 0);
+  }
+
+  private syncGlbMaterials(): void {
+    const inst = this.glbInstance;
+    if (!inst) return;
+    // Blend equipped MU armor hue subtly into PBR texture so custom/fallback .glb reflects class & gear tier
+    const tint = new THREE.Color(0xffffff).lerp(
+      this.glbTintColor,
+      inst.isCustomLocal ? 0.18 : 0.48
+    );
+    for (const mat of inst.materials) {
+      mat.color.copy(tint);
+      if (this.glbHasSpecialGlow && this.baseArmorEmissiveInt > 0) {
+        mat.emissive.copy(this.baseArmorEmissive);
+        mat.emissiveIntensity = this.baseArmorEmissiveInt * 0.72;
+        mat.metalness = Math.max(mat.metalness, 0.55);
+      } else {
+        // White gear stays crisp without emissive glow
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0;
+      }
+    }
+  }
+
   syncAppearance(player: PlayerSaveData): void {
     const armor = player.equipment.armor;
     const weapon = player.equipment.mainHand;
@@ -967,8 +1103,12 @@ export class HeroRig {
       const gen: 1 | 2 | 3 = wingsTpl.wingGen ?? (wingsTpl.tier >= 7 ? 3 : wingsTpl.tier >= 5 ? 2 : 1);
       this.rebuildWingGeometry(gen);
       this.wingsGroup.visible = true;
-      const scale = gen === 3 ? 1.18 : gen === 2 ? 1.08 : 0.96;
-      this.wingsGroup.scale.setScalar(scale);
+      const baseScale = gen === 3 ? 1.18 : gen === 2 ? 1.08 : 0.96;
+      const boneMult =
+        this.glbEnabled && this.glbInstance?.bones.spine
+          ? this.glbInstance.boneScaleComp
+          : 1;
+      this.wingsGroup.scale.setScalar(baseScale * boneMult);
       this.wingMat.color.set(wingsTpl.color);
       this.wingMat.emissive.set(wingsTpl.color);
       this.wingMat.emissiveIntensity = (gen === 3 ? 0.95 : gen === 2 ? 0.78 : 0.62) + (wings?.enhanceLevel ?? 0) * 0.08;
@@ -1018,6 +1158,11 @@ export class HeroRig {
         this.petSlotGroup.add(this.activePetRig.group);
       }
     }
+
+    this.glbTintColor.set(armorTpl?.color ?? cls.primaryColor);
+    this.glbHasSpecialGlow = hasSpecialArmor;
+    this.requestGlbModel(player.classId);
+    this.syncGlbMaterials();
   }
 
   /**
@@ -1071,7 +1216,11 @@ export class HeroRig {
     if (opts.hasWings) {
       this.rebuildWingGeometry(opts.enhanceLevel >= 11 ? 2 : 1);
       this.wingsGroup.visible = true;
-      this.wingsGroup.scale.setScalar(0.92);
+      const boneMult =
+        this.glbEnabled && this.glbInstance?.bones.spine
+          ? this.glbInstance.boneScaleComp
+          : 1;
+      this.wingsGroup.scale.setScalar(0.92 * boneMult);
       this.wingMat.color.set(cls.secondaryColor);
       this.wingMat.emissive.set(cls.primaryColor);
       this.wingMat.emissiveIntensity = 0.68;
@@ -1098,6 +1247,11 @@ export class HeroRig {
       this.auraMotes[i].visible = false;
     }
     this.heroLight.intensity = 0; // Keep mobile WebGL light count lean!
+
+    this.glbTintColor.set(opts.armorTint ?? cls.primaryColor);
+    this.glbHasSpecialGlow = simSpecial;
+    this.requestGlbModel(opts.classId);
+    this.syncGlbMaterials();
   }
 
   animate(
@@ -1110,12 +1264,33 @@ export class HeroRig {
     isInIcarus = false
   ): void {
     // Controlled crimson hit-flash (restores cleanly to metallic armor emissive immediately!)
+    const dt =
+      this.lastAnimTime > 0
+        ? Math.min(0.05, Math.max(0.001, t - this.lastAnimTime))
+        : 0.016;
+    this.lastAnimTime = t;
+
     if (hitFlash > 0) {
       this.armorMat.emissive.setHex(0xef4444);
       this.armorMat.emissiveIntensity = 0.65;
     } else {
       this.armorMat.emissive.copy(this.baseArmorEmissive);
       this.armorMat.emissiveIntensity = this.baseArmorEmissiveInt;
+    }
+
+    if (this.glbEnabled && this.glbInstance) {
+      for (const mat of this.glbInstance.materials) {
+        if (hitFlash > 0) {
+          mat.emissive.setHex(0xef4444);
+          mat.emissiveIntensity = 0.65;
+        } else if (this.glbHasSpecialGlow && this.baseArmorEmissiveInt > 0) {
+          mat.emissive.copy(this.baseArmorEmissive);
+          mat.emissiveIntensity = this.baseArmorEmissiveInt * 0.72;
+        } else {
+          mat.emissive.setHex(0x000000);
+          mat.emissiveIntensity = 0;
+        }
+      }
     }
 
     const isMounted = this.activePetRig?.mode === 'mount';
@@ -1184,6 +1359,50 @@ export class HeroRig {
       this.torsoGroup.rotation.y = -0.45 + swing * 0.95;
     } else {
       this.rightArm.rotation.z = 0;
+    }
+
+    // Route A: Drive skeletal GLB AnimationMixer + dynamic hover/mount & attack slash
+    if (this.glbEnabled && this.glbInstance) {
+      const inst = this.glbInstance;
+      // Mirror mounted / flying vertical offset onto GLB root
+      if (isMounted && this.activePetRig) {
+        this.glbRoot.position.y = this.bodyPivot.position.y;
+      } else if (isFlyingWithWings) {
+        this.glbRoot.position.y = this.bodyPivot.position.y;
+      } else {
+        this.glbRoot.position.y = 0;
+      }
+
+      const wantMove = isMoving && !isMounted && !isFlyingWithWings;
+      if (wantMove !== this.glbMovingState) {
+        this.glbMovingState = wantMove;
+        const fromAct = wantMove ? inst.actions.idle : inst.actions.run;
+        const toAct = wantMove ? inst.actions.run : inst.actions.idle;
+        if (toAct && toAct !== fromAct) {
+          toAct.reset().fadeIn(0.16).play();
+          if (fromAct) fromAct.fadeOut(0.16);
+        }
+      }
+
+      inst.mixer.update(dt);
+
+      // Dynamic combat slash twist on GLB wrapper + weapon socket so hits always feel weighty
+      if (attackAnim > 0) {
+        const p = 1 - attackAnim / 0.28;
+        const swing = Math.sin(p * Math.PI);
+        inst.wrapper.rotation.y = -0.35 + swing * 0.85;
+        inst.wrapper.rotation.x = swing * 0.14;
+      } else {
+        inst.wrapper.rotation.y = 0;
+        inst.wrapper.rotation.x = isFlyingWithWings && isMoving ? 0.16 : 0;
+      }
+
+      // Keep wing scale synced if boneScaleComp changed after async load
+      if (this.wingsGroup.visible && inst.bones.spine) {
+        const baseScale =
+          this.activeWingGen === 3 ? 1.18 : this.activeWingGen === 2 ? 1.08 : 0.96;
+        this.wingsGroup.scale.setScalar(baseScale * inst.boneScaleComp);
+      }
     }
 
     // Wing flap animation (stronger majestic flaps in flight & higher wing generations)

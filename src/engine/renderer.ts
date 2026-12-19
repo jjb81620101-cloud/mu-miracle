@@ -9,7 +9,7 @@ import {
   type MapEnvironment,
 } from './three/environment';
 import { HeroRig } from './three/heroMesh';
-import { animateMonsterRig, createMonsterRig, type MonsterRig } from './three/monsterMesh';
+import { animateMonsterRig, createMonsterRig, setMonsterRigUseGlb, type MonsterRig } from './three/monsterMesh';
 import { VfxManager3D } from './three/vfx';
 import {
   createBiomeEnvironmentMap,
@@ -211,6 +211,8 @@ export class WorldRenderer {
     this.rimLight.target.updateMatrixWorld();
 
     // 2. Sync & Animate Articulated 3D Hero
+    const useGlbModels = world.player.autoSettings.useGlbModels !== false;
+    this.heroRig.setUseGlbModel(useGlbModels);
     this.heroRig.syncAppearance(world.player);
     this.heroRig.group.position.set(px3, 0, pz3);
     // Convert 2D facing atan2(dy, dx) -> Three.js Y rotation (facing +Z at rotY=0)
@@ -380,6 +382,7 @@ export class WorldRenderer {
         this.scene.add(rig.group);
       }
       rig.group.visible = true;
+      rig.setUseGlbModel(useGlbModels);
       rig.syncSimulatedHero({
         classId: opts.classId,
         enhanceLevel: opts.enhanceLevel,
@@ -507,6 +510,7 @@ export class WorldRenderer {
       const visible = (m.alive || (m.deathAnim > 0 && m.deathAnim < 1)) && dx * dx + dy * dy < cullSq;
       rig.group.visible = visible;
       if (!visible) continue;
+      setMonsterRigUseGlb(rig, useGlbModels);
 
       rig.group.position.set(m.x * WORLD_SCALE, 0, m.y * WORLD_SCALE);
       rig.group.rotation.y = Math.PI * 0.5 - m.facing;
