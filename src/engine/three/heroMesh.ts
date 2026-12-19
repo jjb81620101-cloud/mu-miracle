@@ -22,6 +22,10 @@ export class HeroRig {
   private readonly rightLeg = new THREE.Group();
   private readonly weaponSocket = new THREE.Group();
   private readonly shieldSocket = new THREE.Group();
+  private readonly headDetailGroup = new THREE.Group();
+  private readonly leftPauldronGroup = new THREE.Group();
+  private readonly rightPauldronGroup = new THREE.Group();
+  private readonly chestDetailGroup = new THREE.Group();
   private readonly wingsGroup = new THREE.Group();
   private readonly leftWingPivot = new THREE.Group();
   private readonly rightWingPivot = new THREE.Group();
@@ -178,15 +182,8 @@ export class HeroRig {
     chest.castShadow = true;
     this.torsoGroup.add(chest);
 
-    // Ornate chest plate chevron + glowing core gem
-    const breastTrim = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), this.trimMat);
-    breastTrim.position.set(0, 0.36, 0.21);
-    breastTrim.scale.set(1.15, 1.35, 0.38);
-    this.torsoGroup.add(breastTrim);
-
-    const coreGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), this.weaponGlowMat);
-    coreGem.position.set(0, 0.38, 0.27);
-    this.torsoGroup.add(coreGem);
+    // Dynamic tiered chest plate filigree, collar & core gem
+    this.torsoGroup.add(this.chestDetailGroup);
 
     // Flowing royal back cape
     const cape = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 1.02, 2, 4), this.capeMat);
@@ -203,53 +200,36 @@ export class HeroRig {
     neck.position.y = 0.04;
     this.headGroup.add(neck);
 
-    const face = new THREE.Mesh(new THREE.SphereGeometry(0.175, 12, 10), skinMat);
+    // Sculpted Head + Jawline + Luminous Eyes + Class-Specific Hair/Helm Host
+    const face = new THREE.Mesh(new THREE.SphereGeometry(0.175, 16, 12), skinMat);
     face.position.y = 0.20;
-    face.scale.set(0.92, 1.08, 0.96);
+    face.scale.set(0.90, 1.08, 0.95);
     face.castShadow = true;
     this.headGroup.add(face);
 
-    // Armored Helm Dome + Visor Guard + Crest
-    const helm = new THREE.Mesh(
-      new THREE.SphereGeometry(0.195, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.62),
-      this.armorMat
-    );
-    helm.position.y = 0.22;
-    helm.castShadow = true;
-    this.headGroup.add(helm);
+    // Subtle sculpted jaw & nose bridge for clearer close-up silhouette
+    const jaw = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.14, 8), skinMat);
+    jaw.rotation.x = Math.PI;
+    jaw.position.set(0, 0.09, 0.03);
+    jaw.scale.set(0.95, 0.85, 0.72);
+    this.headGroup.add(jaw);
 
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.14), this.trimMat);
-    visor.position.set(0, 0.24, 0.13);
-    this.headGroup.add(visor);
-
-    // Swept knight horns / crest plumes on helmet
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
     for (const side of [-1, 1]) {
-      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.24, 6), this.trimMat);
-      horn.position.set(side * 0.16, 0.36, -0.02);
-      horn.rotation.z = -side * 0.55;
-      horn.rotation.x = -0.25;
-      this.headGroup.add(horn);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 6), eyeMat);
+      eye.position.set(side * 0.062, 0.215, 0.148);
+      eye.scale.set(1.25, 0.75, 0.65);
+      this.headGroup.add(eye);
     }
+
+    this.headGroup.add(this.headDetailGroup);
 
     // === ARMS & BOLD MU PAULDRONS ===
     const buildArm = (pivot: THREE.Group, side: -1 | 1, socket: THREE.Group) => {
       pivot.position.set(side * 0.40, 0.50, 0);
-      // Multi-layered spiked MU pauldron
-      const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.19, 10, 8), this.armorMat);
-      pauldron.scale.set(1.18, 0.88, 1.05);
-      pauldron.position.set(side * 0.04, 0.05, 0);
-      pauldron.castShadow = true;
-      pivot.add(pauldron);
-
-      const pauldronRim = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.032, 6, 12), this.trimMat);
-      pauldronRim.position.set(side * 0.04, 0.02, 0);
-      pauldronRim.rotation.x = Math.PI * 0.5;
-      pivot.add(pauldronRim);
-
-      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.19, 5), this.trimMat);
-      spike.position.set(side * 0.14, 0.19, 0);
-      spike.rotation.z = -side * 0.65;
-      pivot.add(spike);
+      // Dynamic class & tier sculpted MU pauldron host
+      const pHost = side === -1 ? this.leftPauldronGroup : this.rightPauldronGroup;
+      pivot.add(pHost);
 
       const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.34, 8), darkClothMat);
       upperArm.position.y = -0.17;
@@ -457,91 +437,426 @@ export class HeroRig {
     }
   }
 
-  private rebuildWeaponMesh(classId: ClassId): void {
+  private rebuildClassAndTierArmor(
+    classId: ClassId,
+    armorTier: number,
+    isSpecialGear: boolean
+  ): void {
+    this.headDetailGroup.clear();
+    this.leftPauldronGroup.clear();
+    this.rightPauldronGroup.clear();
+    this.chestDetailGroup.clear();
+
+    const tier = Math.max(1, Math.min(8, armorTier));
+    const isMid = tier >= 4;
+    const isHigh = tier >= 6;
+
+    // 1. Class-specific body silhouette proportions
+    if (classId === 'fe') {
+      this.torsoGroup.scale.set(0.88, 1.02, 0.88);
+    } else if (classId === 'dw') {
+      this.torsoGroup.scale.set(0.94, 1.03, 0.94);
+    } else if (classId === 'dk' || classId === 'dl') {
+      this.torsoGroup.scale.set(1.06, 1.0, 1.04);
+    } else {
+      this.torsoGroup.scale.set(1.0, 1.02, 1.0);
+    }
+
+    // 2. Sculpted Chestplate Emblem, Collar & Core Crystal
+    const breastTrim = new THREE.Mesh(new THREE.OctahedronGeometry(isHigh ? 0.21 : 0.17, 0), this.trimMat);
+    breastTrim.position.set(0, 0.36, 0.21);
+    breastTrim.scale.set(isHigh ? 1.25 : 1.1, isHigh ? 1.45 : 1.25, 0.38);
+    this.chestDetailGroup.add(breastTrim);
+
+    // Armored collar gorget
+    const gorget = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.038, 6, 14), this.trimMat);
+    gorget.rotation.x = Math.PI * 0.5;
+    gorget.position.set(0, 0.58, 0.01);
+    this.chestDetailGroup.add(gorget);
+
+    if (isMid || isSpecialGear) {
+      const coreGem = new THREE.Mesh(
+        new THREE.OctahedronGeometry(isHigh ? 0.095 : 0.072, 0),
+        isSpecialGear ? this.weaponGlowMat : this.trimMat
+      );
+      coreGem.position.set(0, 0.38, 0.28);
+      this.chestDetailGroup.add(coreGem);
+    }
+
+    if (isHigh) {
+      // Twin diagonal rib-guards on high-tier armor (Black Dragon / Legendary / Goddess / Dark Master)
+      for (const side of [-1, 1]) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.08), this.trimMat);
+        rib.position.set(side * 0.15, 0.24, 0.21);
+        rib.rotation.z = side * 0.32;
+        this.chestDetailGroup.add(rib);
+      }
+    }
+
+    // 3. Dynamic Multi-Layered Pauldrons (Evolve from Tier 1 -> Tier 8)
+    const buildPauldronSide = (host: THREE.Group, side: -1 | 1) => {
+      const pScale = classId === 'fe' ? 0.82 : classId === 'dw' ? 0.9 : 1.06;
+      const baseDome = new THREE.Mesh(new THREE.SphereGeometry(0.185 * pScale, 12, 10), this.armorMat);
+      baseDome.scale.set(1.22, 0.86, 1.08);
+      baseDome.position.set(side * 0.05, 0.05, 0);
+      baseDome.castShadow = true;
+      host.add(baseDome);
+
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.165 * pScale, 0.032, 6, 14), this.trimMat);
+      rim.position.set(side * 0.05, 0.015, 0);
+      rim.rotation.x = Math.PI * 0.5;
+      host.add(rim);
+
+      if (isMid) {
+        // Tier 4+: Secondary layered shoulder plate + primary horn spike
+        const layer2 = new THREE.Mesh(new THREE.SphereGeometry(0.155 * pScale, 10, 8), this.armorMat);
+        layer2.scale.set(1.28, 0.65, 1.12);
+        layer2.position.set(side * 0.11, 0.12, 0);
+        layer2.rotation.z = -side * 0.28;
+        host.add(layer2);
+
+        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.045 * pScale, 0.22 * pScale, 6), this.trimMat);
+        spike.position.set(side * 0.16, 0.22, 0);
+        spike.rotation.z = -side * 0.68;
+        host.add(spike);
+      }
+
+      if (isHigh) {
+        // Tier 6+: Iconic sweeping MU Dragon-Wing shoulder blades + glowing shoulder gem
+        for (const zOff of [-0.08, 0.08]) {
+          const blade = new THREE.Mesh(new THREE.ConeGeometry(0.052 * pScale, 0.30 * pScale, 5), this.trimMat);
+          blade.position.set(side * 0.21, 0.25, zOff);
+          blade.rotation.z = -side * 0.82;
+          blade.rotation.x = zOff * 1.4;
+          host.add(blade);
+        }
+        if (isSpecialGear) {
+          const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.058, 0), this.weaponGlowMat);
+          gem.position.set(side * 0.14, 0.10, 0.14);
+          host.add(gem);
+        }
+      }
+    };
+    buildPauldronSide(this.leftPauldronGroup, -1);
+    buildPauldronSide(this.rightPauldronGroup, 1);
+
+    // 4. Five-Class Iconic Headgear & Hair Sculpting
+    const hairMat = new THREE.MeshStandardMaterial({
+      color:
+        classId === 'fe'
+          ? 0xfde047
+          : classId === 'mg'
+            ? 0xdc2626
+            : classId === 'dw'
+              ? 0xe2e8f0
+              : 0x1e293b,
+      roughness: 0.55,
+      metalness: 0.18,
+    });
+
+    if (classId === 'dk') {
+      // Dark Knight: Great Dragon-Horned Full Helm + Plume Crest
+      const helm = new THREE.Mesh(
+        new THREE.SphereGeometry(0.20, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.66),
+        this.armorMat
+      );
+      helm.position.y = 0.22;
+      helm.castShadow = true;
+      this.headDetailGroup.add(helm);
+
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.085, 0.15), this.trimMat);
+      visor.position.set(0, 0.24, 0.13);
+      this.headDetailGroup.add(visor);
+
+      const crest = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.18, 0.28), this.capeMat);
+      crest.position.set(0, 0.42, -0.02);
+      this.headDetailGroup.add(crest);
+
+      const hornCount = isHigh ? 2 : 1;
+      for (const side of [-1, 1]) {
+        for (let h = 0; h < hornCount; h++) {
+          const horn = new THREE.Mesh(
+            new THREE.ConeGeometry(0.048 - h * 0.01, (isHigh ? 0.30 : 0.24) - h * 0.05, 6),
+            this.trimMat
+          );
+          horn.position.set(side * (0.16 + h * 0.04), 0.37 - h * 0.07, -0.02 - h * 0.06);
+          horn.rotation.z = -side * (0.52 + h * 0.25);
+          horn.rotation.x = -0.25;
+          this.headDetailGroup.add(horn);
+        }
+      }
+    } else if (classId === 'dw') {
+      // Dark Wizard: Mystic Silver Hair + Pointed Archmage Hat / Crowned Hood
+      const backHair = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 0.26, 10), hairMat);
+      backHair.position.set(0, 0.12, -0.06);
+      this.headDetailGroup.add(backHair);
+
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.04, 14), this.armorMat);
+      brim.position.set(0, 0.33, 0);
+      brim.rotation.x = -0.12;
+      this.headDetailGroup.add(brim);
+
+      const hatCone = new THREE.Mesh(new THREE.ConeGeometry(0.20, 0.46, 10), this.armorMat);
+      hatCone.position.set(0, 0.54, -0.04);
+      hatCone.rotation.x = -0.22;
+      this.headDetailGroup.add(hatCone);
+
+      const hatBand = new THREE.Mesh(new THREE.TorusGeometry(0.195, 0.028, 6, 16), this.trimMat);
+      hatBand.rotation.x = Math.PI * 0.5;
+      hatBand.position.set(0, 0.36, -0.01);
+      this.headDetailGroup.add(hatBand);
+
+      if (isMid) {
+        const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.065, 0), this.weaponGlowMat);
+        star.position.set(0, 0.40, 0.18);
+        this.headDetailGroup.add(star);
+      }
+    } else if (classId === 'fe') {
+      // Fairy Elf: Long Golden Ponytail + Pointed Elf Ears + Winged Laurel Tiara
+      const hairCap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.19, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
+        hairMat
+      );
+      hairCap.position.y = 0.22;
+      this.headDetailGroup.add(hairCap);
+
+      const ponytail = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.52, 8), hairMat);
+      ponytail.position.set(0, 0.05, -0.22);
+      ponytail.rotation.x = 0.35;
+      this.headDetailGroup.add(ponytail);
+
+      for (const side of [-1, 1]) {
+        const ear = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.14, 5), this.trimMat);
+        ear.position.set(side * 0.18, 0.21, -0.01);
+        ear.rotation.z = -side * 1.15;
+        this.headDetailGroup.add(ear);
+
+        const tiaraWing = new THREE.Mesh(new THREE.ConeGeometry(0.036, isHigh ? 0.26 : 0.18, 5), this.trimMat);
+        tiaraWing.position.set(side * 0.14, 0.36, 0.06);
+        tiaraWing.rotation.z = -side * 0.65;
+        this.headDetailGroup.add(tiaraWing);
+      }
+
+      const circlet = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.022, 6, 16), this.trimMat);
+      circlet.rotation.x = Math.PI * 0.5;
+      circlet.position.set(0, 0.29, 0.01);
+      this.headDetailGroup.add(circlet);
+    } else if (classId === 'mg') {
+      // Magic Gladiator: Iconic Helmetless Flowing Crimson Mane + Runic Headband
+      const hairCap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.195, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.62),
+        hairMat
+      );
+      hairCap.position.y = 0.22;
+      this.headDetailGroup.add(hairCap);
+
+      for (const [hx, hz, rz] of [
+        [0, -0.18, 0],
+        [-0.12, -0.14, 0.32],
+        [0.12, -0.14, -0.32],
+      ]) {
+        const spikeHair = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.42, 6), hairMat);
+        spikeHair.position.set(hx, 0.12, hz);
+        spikeHair.rotation.x = 0.45;
+        spikeHair.rotation.z = rz;
+        this.headDetailGroup.add(spikeHair);
+      }
+
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.026, 6, 16), this.trimMat);
+      band.rotation.x = Math.PI * 0.5;
+      band.position.set(0, 0.27, 0.01);
+      this.headDetailGroup.add(band);
+    } else {
+      // Dark Lord: Sovereign Royal Golden Crown + Sapphire Crest
+      const helmBase = new THREE.Mesh(
+        new THREE.SphereGeometry(0.195, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+        this.armorMat
+      );
+      helmBase.position.y = 0.22;
+      this.headDetailGroup.add(helmBase);
+
+      const crownBand = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.18, 0.09, 10), this.trimMat);
+      crownBand.position.set(0, 0.34, 0);
+      this.headDetailGroup.add(crownBand);
+
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2;
+        const prong = new THREE.Mesh(new THREE.ConeGeometry(0.036, i === 0 ? 0.22 : 0.15, 5), this.trimMat);
+        prong.position.set(Math.sin(a) * 0.17, 0.43 + (i === 0 ? 0.03 : 0), Math.cos(a) * 0.17);
+        this.headDetailGroup.add(prong);
+      }
+      const crownGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.065, 0), this.weaponGlowMat);
+      crownGem.position.set(0, 0.36, 0.19);
+      this.headDetailGroup.add(crownGem);
+    }
+  }
+
+  private rebuildWeaponMesh(
+    classId: ClassId,
+    tier = 1,
+    isSpecialWeapon = false
+  ): void {
     this.weaponSocket.clear();
+    const t = Math.max(1, Math.min(8, tier));
+    const scaleBoost = 1 + (t - 1) * 0.045;
+    const isHigh = t >= 5 || isSpecialWeapon;
+
     if (classId === 'dw') {
-      // Ornate Crystal Staff
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.042, 1.75, 8), this.trimMat);
+      // Ornate Crystal Staff (evolves with floating crystal rings & double prongs)
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.044, 1.75 * scaleBoost, 8), this.trimMat);
       shaft.position.set(0, 0.42, 0.08);
       shaft.rotation.x = 0.22;
-      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 1), this.weaponGlowMat);
-      orb.position.set(0, 1.32, 0.27);
-      const halo = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: getGlowSpriteTexture(),
-          color: 0x38bdf8,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        })
+      const orb = new THREE.Mesh(
+        new THREE.OctahedronGeometry(isHigh ? 0.21 : 0.16, 1),
+        isSpecialWeapon ? this.weaponGlowMat : this.weaponMat
       );
-      halo.position.copy(orb.position);
-      halo.scale.set(0.85, 0.85, 1);
-      this.weaponSocket.add(shaft, orb, halo);
+      orb.position.set(0, 1.30 * scaleBoost, 0.27);
+      this.weaponSocket.add(shaft, orb);
+
+      if (t >= 3) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.025, 6, 18), this.trimMat);
+        ring.position.copy(orb.position);
+        ring.rotation.x = 0.5;
+        this.weaponSocket.add(ring);
+      }
+      if (isSpecialWeapon) {
+        const halo = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: getGlowSpriteTexture(),
+            color: 0x38bdf8,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        halo.position.copy(orb.position);
+        halo.scale.set(0.95, 0.95, 1);
+        this.weaponSocket.add(halo);
+      }
     } else if (classId === 'fe') {
-      // Curved Luminous Elf Bow
-      const bow = new THREE.Mesh(new THREE.TorusGeometry(0.58, 0.036, 8, 18, Math.PI * 1.05), this.trimMat);
+      // Curved Luminous Elf Bow (evolves into winged recurve bow at higher tiers)
+      const bow = new THREE.Mesh(
+        new THREE.TorusGeometry(0.56 * scaleBoost, isHigh ? 0.044 : 0.034, 8, 20, Math.PI * 1.12),
+        this.trimMat
+      );
       bow.position.set(0, 0.1, 0.22);
       bow.rotation.y = Math.PI * 0.5;
-      bow.rotation.z = -Math.PI * 0.52;
-      const arrow = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.95, 6), this.weaponGlowMat);
+      bow.rotation.z = -Math.PI * 0.55;
+      const arrow = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.016, 0.016, 0.98 * scaleBoost, 6),
+        isSpecialWeapon ? this.weaponGlowMat : this.weaponMat
+      );
       arrow.position.set(0, 0.1, 0.36);
       arrow.rotation.x = Math.PI * 0.5;
       this.weaponSocket.add(bow, arrow);
+
+      if (isHigh) {
+        for (const ySign of [-1, 1]) {
+          const wingTip = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.32, 5), this.weaponMat);
+          wingTip.position.set(0, 0.1 + ySign * 0.58 * scaleBoost, 0.16);
+          wingTip.rotation.x = -ySign * 0.65;
+          this.weaponSocket.add(wingTip);
+        }
+      }
     } else if (classId === 'dl') {
-      // Royal Golden Scepter
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 1.15, 8), this.trimMat);
+      // Royal Golden Scepter (evolves with triple-crown head & energy ring)
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.046, 1.18 * scaleBoost, 8), this.trimMat);
       shaft.position.set(0, 0.35, 0.14);
       shaft.rotation.x = 0.45;
-      const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), this.weaponGlowMat);
-      head.position.set(0, 0.88, 0.38);
+      const head = new THREE.Mesh(
+        new THREE.OctahedronGeometry(isHigh ? 0.24 : 0.19, 0),
+        isSpecialWeapon ? this.weaponGlowMat : this.weaponMat
+      );
+      head.position.set(0, 0.88 * scaleBoost, 0.38);
       this.weaponSocket.add(shaft, head);
+
+      if (isHigh) {
+        const crown = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.03, 6, 16), this.trimMat);
+        crown.position.copy(head.position);
+        crown.rotation.x = Math.PI * 0.5;
+        this.weaponSocket.add(crown);
+      }
     } else {
-      // DK / MG Broad Fantasy Greatsword
+      // DK / MG Broad Fantasy Greatsword (scales in width, winged crossguard & glowing fuller by tier)
       const isMg = classId === 'mg';
-      const bladeLen = isMg ? 1.52 : 1.32;
-      const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.32, 8), this.trimMat);
-      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.075, 0.09), this.trimMat);
+      const bladeLen = (isMg ? 1.52 : 1.32) * scaleBoost;
+      const bladeW = (isHigh ? 0.18 : 0.135);
+      const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.034, 0.34, 8), this.trimMat);
+      const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.06, 0), this.trimMat);
+      pommel.position.y = -0.18;
+      const guard = new THREE.Mesh(new THREE.BoxGeometry(isHigh ? 0.56 : 0.44, 0.08, 0.095), this.trimMat);
       guard.position.y = 0.16;
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.14, bladeLen, 0.04), this.weaponMat);
+
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(bladeW, bladeLen, 0.042), this.weaponMat);
       blade.position.y = 0.18 + bladeLen * 0.5;
       blade.castShadow = true;
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.098, 0.28, 4), this.weaponMat);
-      tip.position.y = 0.18 + bladeLen + 0.14;
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(bladeW * 0.72, 0.30, 4), this.weaponMat);
+      tip.position.y = 0.18 + bladeLen + 0.15;
       tip.rotation.y = Math.PI * 0.25;
-      const edgeGlow = new THREE.Mesh(
-        new THREE.BoxGeometry(0.045, bladeLen * 0.94, 0.055),
-        this.weaponGlowMat
-      );
-      edgeGlow.position.y = blade.position.y;
 
       const sword = new THREE.Group();
-      sword.add(hilt, guard, blade, tip, edgeGlow);
+      sword.add(hilt, pommel, guard, blade, tip);
+
+      if (isHigh) {
+        // Winged guard prongs on high-tier / special greatswords
+        for (const side of [-1, 1]) {
+          const prong = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.26, 5), this.trimMat);
+          prong.position.set(side * 0.28, 0.24, 0);
+          prong.rotation.z = -side * 0.58;
+          sword.add(prong);
+        }
+      }
+
+      if (isSpecialWeapon) {
+        const edgeGlow = new THREE.Mesh(
+          new THREE.BoxGeometry(0.055, bladeLen * 0.94, 0.058),
+          this.weaponGlowMat
+        );
+        edgeGlow.position.y = blade.position.y;
+        sword.add(edgeGlow);
+      }
+
       sword.rotation.x = 1.02; // Held forward heroically
       this.weaponSocket.add(sword);
     }
   }
 
-  private rebuildShieldMesh(hasShield: boolean, colorHex: string, accentHex: string): void {
+  private rebuildShieldMesh(
+    hasShield: boolean,
+    colorHex: string,
+    accentHex: string,
+    isSpecialShield = false
+  ): void {
     this.shieldSocket.clear();
     if (!hasShield) return;
     const mat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(colorHex),
-      metalness: 0.82,
-      roughness: 0.24,
+      metalness: 0.84,
+      roughness: 0.22,
+      emissive: new THREE.Color(isSpecialShield ? accentHex : '#000000'),
+      emissiveIntensity: isSpecialShield ? 0.22 : 0,
     });
     const rimMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(accentHex),
-      metalness: 0.9,
-      roughness: 0.2,
+      metalness: 0.92,
+      roughness: 0.18,
     });
-    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.24, 0.07, 6), mat);
+    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.40, 0.24, 0.075, 6), mat);
     plate.rotation.x = Math.PI * 0.5;
-    plate.scale.set(0.82, 1.0, 1.25);
+    plate.scale.set(0.84, 1.0, 1.28);
     plate.position.set(-0.08, 0.12, 0.08);
     plate.castShadow = true;
-    const boss = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), rimMat);
-    boss.position.set(-0.08, 0.12, 0.14);
-    this.shieldSocket.add(plate, boss);
+
+    // Ornate golden cross emblem + central boss gem
+    const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.58, 0.03), rimMat);
+    crossV.position.set(-0.08, 0.12, 0.125);
+    const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.07, 0.03), rimMat);
+    crossH.position.set(-0.08, 0.18, 0.125);
+    const boss = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.105, 0),
+      isSpecialShield ? this.weaponGlowMat : rimMat
+    );
+    boss.position.set(-0.08, 0.16, 0.15);
+    this.shieldSocket.add(plate, crossV, crossH, boss);
   }
 
   syncAppearance(player: PlayerSaveData): void {
@@ -565,6 +880,9 @@ export class HeroRig {
       maxEnh,
       weapon?.enhanceLevel ?? 0,
       wings?.enhanceLevel ?? 0,
+      armor?.excellentAffixes?.length ?? 0,
+      weapon?.excellentAffixes?.length ?? 0,
+      shield?.excellentAffixes?.length ?? 0,
     ].join('|');
 
     if (key === this.lastAppearanceKey) return;
@@ -581,9 +899,26 @@ export class HeroRig {
     this.capeMat.color.set(cls.primaryColor);
     this.weaponMat.color.set(weaponTpl?.accentColor ?? '#e2e8f0');
 
-    // Authentic +3..+15 Glow Ladder on Armor & Weapon PBR Materials (rich metallic sheen, NEVER flat whiteout!)
-    const glow = getGlowTier(maxEnh);
-    const wpnGlow = getGlowTier(weapon?.enhanceLevel ?? 0);
+    // White gear (+0..+6 without excellent affixes or Chaos/Wing status) stays crisp matte/metallic WITHOUT fake glow;
+    // Only Excellent gear, Chaos weapons, or high-tier +7..+15 divine gear emit luminous MU glow!
+    const hasSpecialArmor = Boolean(
+      (armor && armor.excellentAffixes.length > 0) ||
+      (player.equipment.helm && player.equipment.helm.excellentAffixes.length > 0) ||
+      maxEnh >= 7
+    );
+    const hasSpecialWeapon = Boolean(
+      (weapon && weapon.excellentAffixes.length > 0) ||
+      weaponTpl?.isChaosWeapon ||
+      (weapon?.enhanceLevel ?? 0) >= 7
+    );
+    const hasSpecialShield = Boolean(
+      (shield && shield.excellentAffixes.length > 0) ||
+      (shield?.enhanceLevel ?? 0) >= 7
+    );
+    const armorTier = Math.max(armorTpl?.tier ?? 1, weaponTpl?.tier ?? 1);
+
+    const glow = hasSpecialArmor ? getGlowTier(Math.max(maxEnh, 3)) : getGlowTier(0);
+    const wpnGlow = hasSpecialWeapon ? getGlowTier(Math.max(weapon?.enhanceLevel ?? 0, 3)) : getGlowTier(0);
 
     if (glow.intensity > 0) {
       this.baseArmorEmissive.set(glow.tintColor);
@@ -618,8 +953,14 @@ export class HeroRig {
       this.weaponGlowMat.emissiveIntensity = 0.55;
     }
 
-    this.rebuildWeaponMesh(player.classId);
-    this.rebuildShieldMesh(Boolean(shieldTpl), shieldTpl?.color ?? '#64748b', shieldTpl?.accentColor ?? '#e2e8f0');
+    this.rebuildClassAndTierArmor(player.classId, armorTier, hasSpecialArmor);
+    this.rebuildWeaponMesh(player.classId, weaponTpl?.tier ?? 1, hasSpecialWeapon);
+    this.rebuildShieldMesh(
+      Boolean(shieldTpl),
+      shieldTpl?.color ?? '#64748b',
+      shieldTpl?.accentColor ?? '#e2e8f0',
+      hasSpecialShield
+    );
 
     // Wings visual geometry, splendor & glow by Generation (Gen 1 / Gen 2 / Gen 3)
     if (wingsTpl) {
@@ -721,8 +1062,11 @@ export class HeroRig {
     this.weaponGlowMat.emissive.set(cls.secondaryColor);
     this.weaponGlowMat.emissiveIntensity = 0.65;
 
-    this.rebuildWeaponMesh(opts.classId);
-    this.rebuildShieldMesh(opts.classId === 'dk', cls.primaryColor, cls.secondaryColor);
+    const simTier = opts.enhanceLevel >= 11 ? 7 : opts.enhanceLevel >= 7 ? 5 : 3;
+    const simSpecial = opts.enhanceLevel >= 7;
+    this.rebuildClassAndTierArmor(opts.classId, simTier, simSpecial);
+    this.rebuildWeaponMesh(opts.classId, simTier, simSpecial);
+    this.rebuildShieldMesh(opts.classId === 'dk', cls.primaryColor, cls.secondaryColor, simSpecial);
 
     if (opts.hasWings) {
       this.rebuildWingGeometry(opts.enhanceLevel >= 11 ? 2 : 1);

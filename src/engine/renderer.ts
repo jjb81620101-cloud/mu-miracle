@@ -11,6 +11,10 @@ import {
 import { HeroRig } from './three/heroMesh';
 import { animateMonsterRig, createMonsterRig, type MonsterRig } from './three/monsterMesh';
 import { VfxManager3D } from './three/vfx';
+import {
+  createBiomeEnvironmentMap,
+  updateVisualSceneUpgrades,
+} from './three/visualUpgrade';
 import type { GameWorld } from './world';
 
 /**
@@ -26,7 +30,11 @@ export class WorldRenderer {
   readonly camera: THREE.PerspectiveCamera;
 
   private readonly dirLight = new THREE.DirectionalLight(0xffdfa8, 2.15);
+  private readonly rimLight = new THREE.DirectionalLight(0x93c5fd, 0.85);
   private readonly hemiLight = new THREE.HemisphereLight(0x88b498, 0x1b2618, 0.95);
+  private readonly pmremGen: THREE.PMREMGenerator;
+  private envRT: THREE.WebGLRenderTarget | null = null;
+  private lastRenderTime = 0;
   private readonly heroRig = new HeroRig();
   private readonly vfx = new VfxManager3D();
   private readonly monsterRigs = new Map<number, MonsterRig>();
@@ -70,9 +78,14 @@ export class WorldRenderer {
     this.dirLight.shadow.camera.bottom = -d;
     this.dirLight.shadow.bias = -0.0008;
 
+    this.pmremGen = new THREE.PMREMGenerator(this.renderer);
+    this.pmremGen.compileEquirectangularShader();
+
     this.scene.add(this.hemiLight);
     this.scene.add(this.dirLight);
     this.scene.add(this.dirLight.target);
+    this.scene.add(this.rimLight);
+    this.scene.add(this.rimLight.target);
     this.scene.add(this.heroRig.group);
     this.scene.add(this.vfx.group);
 
@@ -132,6 +145,23 @@ export class WorldRenderer {
 
     this.currentMapId = world.map.id;
     applyBiomeLightingAndFog(this.scene, this.dirLight, this.hemiLight, world.map);
+    // Rebuild per-biome PMREM IBL environment reflection map for gleaming metallic MU armor
+    if (this.envRT) {
+      this.envRT.dispose();
+      this.envRT = null;
+    }
+    this.envRT = createBiomeEnvironmentMap(this.renderer, this.pmremGen, world.map.biome);
+    this.scene.environment = this.envRT.texture;
+    // Tune contrasting rim light color per biome so heroes/monsters pop from dark backgrounds
+    this.rimLight.color.setHex(
+      world.map.biome === 'blood_castle' || world.map.biome === 'lost_tower'
+        ? 0xfca5a5
+        : world.map.biome === 'devil_square'
+          ? 0xd8b4fe
+          : world.map.biome === 'icarus_sky'
+            ? 0xfef08a
+            : 0x93c5fd
+    );
     this.env = buildMapEnvironment(world.map);
     this.scene.add(this.env.group);
   }
@@ -159,13 +189,26 @@ export class WorldRenderer {
     const camOffY = isPortrait ? 15.8 : 14.2;
     const camOffZ = isPortrait ? 13.8 : 13.2;
 
-    this.camera.position.set(cx3 + camOffX, camOffY, cz3 + camOffZ);
+    // Subtle impact micro-shake on heavy swings/skills (disabled in Power Saver mode)
+    let shakeX = 0;
+    let shakeZ = 0;
+    if (profile.tier !== 'low' && world.playerAttackAnim > 0.72) {
+      const mag = (world.playerAttackAnim - 0.72) * 0.28;
+      shakeX = Math.sin(t * 78) * mag;
+      shakeZ = Math.cos(t * 64) * mag;
+    }
+
+    this.camera.position.set(cx3 + camOffX + shakeX, camOffY, cz3 + camOffZ + shakeZ);
     this.camera.lookAt(cx3, 0.95, cz3 + (isPortrait ? 0.8 : 0.2));
 
-    // Track directional shadow frustum around hero
+    // Track directional shadow frustum & contrasting Rim Light around hero
     this.dirLight.position.set(cx3 + 12, 24, cz3 + 10);
     this.dirLight.target.position.set(cx3, 0, cz3);
     this.dirLight.target.updateMatrixWorld();
+
+    this.rimLight.position.set(cx3 - 14, 14, cz3 - 12);
+    this.rimLight.target.position.set(cx3, 0.8, cz3);
+    this.rimLight.target.updateMatrixWorld();
 
     // 2. Sync & Animate Articulated 3D Hero
     this.heroRig.syncAppearance(world.player);
@@ -197,7 +240,18 @@ export class WorldRenderer {
     }
 
     // 3. Animate Environment (Atlans Caustics UV scrolling, kelp/tree sway, torches, portals)
+    const frameDt = this.lastRenderTime > 0 ? Math.min(0.05, Math.max(0.001, t - this.lastRenderTime)) : 0.016;
+    this.lastRenderTime = t;
     if (this.env) {
+      if (this.env.visualUpgrade) {
+        updateVisualSceneUpgrades(
+          this.env.visualUpgrade,
+          t,
+          frameDt,
+          profile.enableAmbientParticles,
+          profile.enableCaustics
+        );
+      }
       if (this.env.causticsLayer1 && this.env.causticsLayer2) {
         const showCaustics = profile.enableCaustics;
         this.env.causticsLayer1.visible = showCaustics;

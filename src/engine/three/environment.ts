@@ -12,6 +12,10 @@ import {
 import type { MapDef, ObstacleDef } from '../../types/game';
 import { createNpcRig } from './heroMesh';
 import {
+  buildVisualSceneUpgrades,
+  type VisualSceneUpgrade,
+} from './visualUpgrade';
+import {
   getBiomeGroundTextures,
   getCausticsTexture,
   getGlowSpriteTexture,
@@ -42,6 +46,7 @@ export interface MapEnvironment {
   chaosRings?: ChaosRingVisual[];
   chaosSafeRing?: THREE.Mesh;
   templeRelicGroup?: THREE.Group;
+  visualUpgrade?: VisualSceneUpgrade;
   dispose: () => void;
 }
 
@@ -850,6 +855,10 @@ export function buildMapEnvironment(map: MapDef): MapEnvironment {
     if (r) npcRunes.push(r);
   }
 
+  // 8. Phase 1+2 Aesthetic Upgrades (Roads, Classic MU Landmarks, Perimeter Pillars & Weather Particles)
+  const visualUpgrade = buildVisualSceneUpgrades(map, stoneMat, trimGoldMat, glowTex);
+  group.add(visualUpgrade.group);
+
   return {
     group,
     causticsLayer1,
@@ -862,7 +871,9 @@ export function buildMapEnvironment(map: MapDef): MapEnvironment {
     chaosRings,
     chaosSafeRing,
     templeRelicGroup,
+    visualUpgrade,
     dispose: () => {
+      visualUpgrade.dispose();
       group.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           obj.geometry?.dispose();

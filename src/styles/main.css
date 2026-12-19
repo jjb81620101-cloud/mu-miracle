@@ -1978,3 +1978,95 @@ body,
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ==================== PHASE 3: MU DARK-FANTASY BRONZE & OBSIDIAN OVERHAUL ==================== */
+:root {
+  --bg-obsidian: rgba(9, 10, 18, 0.92);
+  --bg-panel: rgba(13, 14, 24, 0.96);
+  --bg-card: rgba(22, 23, 36, 0.92);
+  --border-gold: rgba(212, 168, 72, 0.68);
+  --border-subtle: rgba(180, 152, 98, 0.24);
+}
+
+/* Subtle cinematic dark-fantasy edge vignette around the 3D viewport */
+#ui-root::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(0, 0, 0, 0) 58%,
+    rgba(4, 5, 12, 0.42) 100%
+  );
+  z-index: 0;
+}
+
+.mu-hero-chip {
+  background: linear-gradient(145deg, rgba(18, 17, 28, 0.94), rgba(28, 22, 24, 0.90));
+  border: 1px solid rgba(218, 174, 78, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(254, 240, 138, 0.25),
+    0 6px 20px rgba(0, 0, 0, 0.65);
+  padding: 5px 9px;
+}
+
+.mu-modal {
+  background: linear-gradient(180deg, rgba(17, 17, 29, 0.98), rgba(10, 11, 20, 0.98));
+  border: 1.5px solid rgba(218, 174, 78, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(254, 240, 138, 0.22),
+    0 18px 48px rgba(0, 0, 0, 0.85),
+    0 0 28px rgba(212, 168, 72, 0.14);
+}
+
+.mu-modal-header {
+  background: linear-gradient(90deg, rgba(42, 30, 16, 0.65), rgba(24, 20, 34, 0.72), rgba(42, 30, 16, 0.65));
+  border-bottom: 1px solid rgba(218, 174, 78, 0.48);
+}
+
+.mu-modal-title {
+  color: #fde68a;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+  letter-spacing: 0.3px;
+}
+
+.mu-section {
+  background: linear-gradient(180deg, rgba(22, 22, 34, 0.88), rgba(15, 16, 26, 0.92));
+  border: 1px solid rgba(212, 168, 72, 0.26);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.mu-btn {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 3px 10px rgba(0, 0, 0, 0.45);
+}
+
+/* Specular crystal gloss on classic MU HP/MP Orbs */
+.mu-orb::after {
+  content: '';
+  position: absolute;
+  top: 8%;
+  left: 16%;
+  width: 42%;
+  height: 26%;
+  border-radius: 50%;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.46), rgba(255, 255, 255, 0));
+  pointer-events: none;
+}
+
+.mu-orb {
+  border-color: rgba(218, 174, 78, 0.78);
+  box-shadow:
+    inset 0 0 14px rgba(0, 0, 0, 0.75),
+    0 0 14px rgba(212, 168, 72, 0.22);
+}
+
+.mu-minimap-btn {
+  border-color: rgba(218, 174, 78, 0.68);
+  box-shadow:
+    inset 0 0 8px rgba(0, 0, 0, 0.7),
+    0 4px 14px rgba(0, 0, 0, 0.6);
+}
