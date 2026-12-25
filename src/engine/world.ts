@@ -1183,7 +1183,9 @@ export class GameWorld {
               const mdx = m.x - target.x;
               const mdy = m.y - target.y;
               if (m.id === target.id || mdx * mdx + mdy * mdy <= rSq) {
-                const dmg = Math.max(5, Math.round(baseHit - m.template.defense * 0.35));
+                const aiLvDiff = m.template.level - this.player.level;
+                const aiLvMult = aiLvDiff <= 4 ? 1 : Math.max(0.2, 1 - (aiLvDiff - 4) * 0.06);
+                const dmg = Math.max(5, Math.round((baseHit - m.template.defense * 0.35) * aiLvMult));
                 m.hp -= dmg;
                 m.hitFlash = 0.14;
                 m.aggroed = true;
@@ -2336,6 +2338,10 @@ export class GameWorld {
       return;
     }
 
+    const pLvDiff = monster.template.level - this.player.level;
+    const pLvMult = pLvDiff <= 4 ? 1 : Math.max(0.2, 1 - (pLvDiff - 4) * 0.06);
+    const scaledAmt = Math.max(1, Math.round(res.amount * pLvMult));
+    res.amount = scaledAmt;
     monster.hp -= res.amount;
     monster.hitFlash = 0.16;
 
@@ -3568,6 +3574,9 @@ export class GameWorld {
       return;
     }
 
+    const mLvDiff = m.template.level - this.player.level;
+    const mLvMult = mLvDiff <= 4 ? 1 : Math.min(2.2, 1 + (mLvDiff - 4) * 0.05);
+    res.damage = Math.max(1, Math.round(res.damage * mLvMult));
     this.player.hp = Math.max(0, this.player.hp - res.damage);
     this.playerHitFlash = 0.16;
     this.floatingTexts.spawn(this.player.x, this.player.y - 42, `-${res.damage}`, 'player_hit');
